@@ -20,6 +20,7 @@ private enum NuvioComposeHost {
     static let registerPlayerBridge: Void = {
         NuvioPlayerRegistration.register()
         NuvioCacheProxyRegistration.register()
+        AudioSyncNativeRegistration.register()
     }()
 
     static func wrap(

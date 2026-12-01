@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Forward30
@@ -175,6 +176,7 @@ internal fun PlayerControlsShell(
     onOpenInExternalPlayer: (() -> Unit)? = null,
     onSubmitIntroClick: (() -> Unit)? = null,
     onSwitchEngineClick: (() -> Unit)? = null,
+    onCustomizeToolbarClick: (() -> Unit)? = null,
     onStreamInfoClick: () -> Unit = {},
     parentalWarnings: List<ParentalWarning> = emptyList(),
     showParentalGuide: Boolean = false,
@@ -322,12 +324,13 @@ internal fun PlayerControlsShell(
                     partyActive = partyActive,
                     onSwitchEngineClick = onSwitchEngineClick,
                     onDiscTitlesClick = onDiscTitlesClick,
+                    onCustomizeToolbarClick = onCustomizeToolbarClick,
                     onBack = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
                         .windowInsetsPadding(playerToolbarTopInsets(metrics))
-                        .padding(horizontal = metrics.horizontalPadding),
+                        .padding(horizontal = playerControlsHorizontalPadding(metrics)),
                 )
             } else {
                 if (showPlaybackControls) {
@@ -343,10 +346,11 @@ internal fun PlayerControlsShell(
                         isPortraitPlayback = isPortraitPlayback,
                         onPictureInPictureClick = onPictureInPictureClick,
                         onDiscTitlesClick = onDiscTitlesClick,
+                        onCustomizeToolbarClick = onCustomizeToolbarClick,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .windowInsetsPadding(playerToolbarTopInsets(metrics))
-                            .padding(horizontal = metrics.horizontalPadding),
+                            .padding(horizontal = playerControlsHorizontalPadding(metrics)),
                     )
                 }
                 ParentalGuideOverlay(
@@ -354,7 +358,7 @@ internal fun PlayerControlsShell(
                     isVisible = showParentalGuide,
                     onAnimationComplete = onParentalGuideAnimationComplete,
                     contentPadding = PaddingValues(
-                        horizontal = metrics.horizontalPadding + playerTextCutoutPadding(metrics),
+                        horizontal = playerControlsHorizontalPadding(metrics),
                         vertical = metrics.verticalPadding,
                     ),
                     modifier = Modifier.align(Alignment.TopStart),
@@ -423,7 +427,7 @@ internal fun PlayerControlsShell(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .windowInsetsPadding(playerTimelineBottomInsets(metrics))
-                        .padding(horizontal = metrics.horizontalPadding),
+                        .padding(horizontal = playerControlsHorizontalPadding(metrics)),
                 )
             }
             if (showPlaybackControls && !useLegacyLayout) {
@@ -433,11 +437,10 @@ internal fun PlayerControlsShell(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .windowInsetsPadding(playerTimelineBottomInsets(metrics))
-                        .padding(horizontal = metrics.horizontalPadding),
+                        .padding(horizontal = playerControlsHorizontalPadding(metrics)),
                 ) {
                     if (!hideDetails) {
                         PlayerTimelineDetails(
-                            modifier = Modifier.padding(horizontal = playerTextCutoutPadding(metrics)),
                             title = title,
                             titleLogo = titleLogo,
                             showTitleLogo = showTitleLogo,
@@ -453,7 +456,6 @@ internal fun PlayerControlsShell(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = playerTextCutoutPadding(metrics))
                             .playerEndTimeAnchor(),
                         verticalAlignment = Alignment.Bottom,
                     ) {
@@ -562,6 +564,7 @@ private fun PlayerHeader(
     partyActive: Boolean,
     onSwitchEngineClick: (() -> Unit)? = null,
     onDiscTitlesClick: (() -> Unit)? = null,
+    onCustomizeToolbarClick: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -774,11 +777,22 @@ private fun PlayerHeader(
                                 LegacyTopButton.VIDEO_SETTINGS -> {
                                     if (onVideoSettingsClick != null) {
                                         PlayerHeaderIconButton(
-                                            icon = Icons.Rounded.Build,
+                                            icon = Icons.Rounded.Tune,
                                             contentDescription = stringResource(Res.string.player_action_video_settings),
                                             buttonSize = metrics.headerIconSize + 16.dp,
                                             iconSize = metrics.headerIconSize,
                                             onClick = onVideoSettingsClick,
+                                        )
+                                    }
+                                }
+                                LegacyTopButton.CUSTOMIZE_BUTTONS -> {
+                                    if (onCustomizeToolbarClick != null && !isLocked) {
+                                        PlayerHeaderIconButton(
+                                            icon = Icons.Rounded.Build,
+                                            contentDescription = stringResource(Res.string.settings_playback_toolbar_layout),
+                                            buttonSize = metrics.headerIconSize + 16.dp,
+                                            iconSize = metrics.headerIconSize,
+                                            onClick = onCustomizeToolbarClick,
                                         )
                                     }
                                 }
