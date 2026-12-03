@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.1.63",
+          "buildVersion": "63",
+          "date": "2026-12-03T04:51:28Z",
+          "localizedDescription": "Nuvio Samin 1.1.63 (63)\n\nEnhanced upstream: luqmanfadlli/NuvioMobile-Enhanced@56822a42f03e3af34abea3e647403d8d5b0473cd\n\nSamin changes on top of Enhanced:\n- Temp playback cache: progressive HTTP streams are mirrored to\n  app Caches while playing (instant start on slow connections)\n  and deleted when the player closes.\n- Loopback caching proxy with timeline caching indicator.\n- MPV disk-backed readahead cache for slow connections.\n",
+          "downloadURL": "https://github.com/Saminahmed7/NuvioMobile/releases/download/samin-v1.1.63-63/nuvio-samin-1.1.63-enhanced-release.ipa",
+          "size": 91893787,
+          "sha256": "b09b2d9013e8b723e5877bb31a52e17c96f9926ae09c0543f024b248e9eb5396",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.1.62",
           "buildVersion": "62",
           "date": "2026-12-01T11:42:48Z",
