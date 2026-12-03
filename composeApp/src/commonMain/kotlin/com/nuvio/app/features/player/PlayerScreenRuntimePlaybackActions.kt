@@ -444,6 +444,11 @@ internal fun PlayerScreenRuntime.notifySmartDownloadsProgress() {
         durationMs = playbackSnapshot.durationMs,
         isEnded = playbackSnapshot.isEnded,
         fallbackNextEpisode = nextEpisodeInfo,
+        title = playbackSession.title,
+        poster = playbackSession.poster,
+        background = playbackSession.background,
+        logo = playbackSession.logo,
+        currentBingeGroup = currentStreamBingeGroup,
     )
 }
 
