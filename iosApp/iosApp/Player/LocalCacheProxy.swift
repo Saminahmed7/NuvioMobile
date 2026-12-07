@@ -733,6 +733,7 @@ final class LocalCacheProxyServer {
     }
 
     func stopSession(key: String) {
+        var matchingDirs: [URL] = []
         queue.sync {
             var removedAny = false
             // 1. Exact key match
@@ -751,16 +752,22 @@ final class LocalCacheProxyServer {
                     removedAny = true
                 }
             }
-            // 3. Clean matching directories on disk
+            // 3. Collect matching directories to delete off the proxy queue
             let base = cacheBaseDir()
             if let contents = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
                 for name in contents where name == key || name.hasPrefix("\(key)_") {
-                    let dir = base.appendingPathComponent(name)
-                    try? FileManager.default.removeItem(at: dir)
-                    LocalCacheProxyLog.shared.log("Server: Deleted directory from disk: \(name)")
+                    matchingDirs.append(base.appendingPathComponent(name))
                 }
             }
             LocalCacheProxyLog.shared.log("Server: stopSession('\(key)') done (removedAny=\(removedAny), remainingSessions=\(sessions.count))")
+        }
+        if !matchingDirs.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                for dir in matchingDirs {
+                    try? FileManager.default.removeItem(at: dir)
+                    LocalCacheProxyLog.shared.log("Server: Deleted directory from disk: \(dir.lastPathComponent)")
+                }
+            }
         }
     }
 
@@ -778,10 +785,11 @@ final class LocalCacheProxyServer {
     }
 
     func setPlayhead(key: String, positionMs: Int64, durationMs: Int64, streamPos: Int64? = nil) {
-        queue.sync {
-            sessions[key]?.playheadMs = (positionMs, durationMs)
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.sessions[key]?.playheadMs = (positionMs, durationMs)
             if let streamPos, streamPos > 0 {
-                sessions[key]?.playheadStreamPos = streamPos
+                self.sessions[key]?.playheadStreamPos = streamPos
             }
         }
     }
@@ -1028,6 +1036,15 @@ final class ProxySession {
     /// Updated on every playhead report and each time the prefetcher is
     /// repositioned, so the cached window tracks the actual playback position
     /// and the bar no longer leads the cached bytes.
+    private func clampedByte(_ fraction: Double, total: Int64) -> Int64 {
+        guard fraction.isFinite, total > 0 else { return 0 }
+        let clamped = min(max(fraction, 0.0), 1.0)
+        if clamped >= 1.0 { return total }
+        let raw = clamped * Double(total)
+        guard raw.isFinite, raw < Double(Int64.max) else { return total }
+        return max(0, min(total, Int64(raw)))
+    }
+
     var cacheAnchorByte: Int64 {
       guard valid else { return 0 }
       if let streamPos = playheadStreamPos, streamPos > 0 {
@@ -1039,7 +1056,7 @@ final class ProxySession {
       if let index = mediaIndex {
         return index.byte(forSeconds: Double(pos) / 1000.0)
       }
-      return max(0, min(total, Int64((Double(pos) / Double(dur)) * Double(total))))
+      return clampedByte(Double(pos) / Double(dur), total: total)
     }
     var valid = true
     private(set) var cachedChunks: Set<Int64> = []
@@ -1173,14 +1190,17 @@ final class ProxySession {
 
         let targetDir = dir
         let sessionKey = key
-        do {
-            try FileManager.default.removeItem(at: targetDir)
+        let trashDir = targetDir.deletingLastPathComponent().appendingPathComponent(".trash_\(sessionKey)_\(UUID().uuidString)", isDirectory: true)
+        let movedToTrash: Bool
+        if FileManager.default.fileExists(atPath: targetDir.path) {
+            movedToTrash = (try? FileManager.default.moveItem(at: targetDir, to: trashDir)) != nil
+        } else {
+            movedToTrash = false
+        }
+        let dirToDelete = movedToTrash ? trashDir : targetDir
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.removeItem(at: dirToDelete)
             LocalCacheProxyLog.shared.log("Session [\(sessionKey)]: Removed directory \(targetDir.lastPathComponent)")
-        } catch {
-            LocalCacheProxyLog.shared.log("Session [\(sessionKey)]: Could not remove dir immediately (\(error.localizedDescription)); scheduling retry in 0.5s...")
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                try? FileManager.default.removeItem(at: targetDir)
-            }
         }
     }
 
@@ -1218,7 +1238,7 @@ final class ProxySession {
         if let index = mediaIndex {
             return index.byte(forSeconds: Double(pos) / 1000.0)
         }
-        return max(0, min(total, Int64((Double(pos) / Double(dur)) * Double(total))))
+        return clampedByte(Double(pos) / Double(dur), total: total)
     }
 
     /// Adaptive lookahead window: for high-bitrate files (e.g. 4K remuxes),
@@ -1767,9 +1787,9 @@ final class ProxySession {
     /// container index when built; falls back to the observed anchor
     /// interpolation, then to the raw byte fraction when nothing was sampled.
     func byteFractionToTime(_ b: Double) -> Double {
-        let bb = min(max(b, 0.0), 1.0)
+        let bb = b.isFinite ? min(max(b, 0.0), 1.0) : 0.0
         if let index = mediaIndex, let total = totalSize, total > 0 {
-            return index.fraction(forByte: Int64(bb * Double(total)), totalSize: total)
+            return index.fraction(forByte: clampedByte(bb, total: total), totalSize: total)
         }
         guard let anchor = rateSamples.first else { return bb }
         if rateSamples.count == 1 {
@@ -1988,7 +2008,8 @@ final class ProxySession {
 // MARK: - Forward Downloader (Continuous High-Speed Stream to Disk)
 
 final class ForwardDownloader: NSObject, URLSessionDataDelegate {
-    unowned let session: ProxySession
+    private weak var session: ProxySession?
+    private weak var server: LocalCacheProxyServer?
     let startByte: Int64
     private(set) var streamOffset: Int64
     private(set) var currentChunkIndex: Int64 = -1
@@ -2014,6 +2035,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
 
     init(session: ProxySession, startByte: Int64) {
         self.session = session
+        self.server = session.server
         self.startByte = startByte
         self.streamOffset = startByte
     }
@@ -2024,7 +2046,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     private func startStream(from offset: Int64) {
-        guard session.valid, !isCancelled, !isFinished, let url = URL(string: session.sourceUrl) else {
+        guard let session = self.session, session.valid, !isCancelled, !isFinished, let url = URL(string: session.sourceUrl) else {
             finish(failed: true)
             return
         }
@@ -2097,7 +2119,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
         receivedBytesInCurrentTask = false
         cleanupFileHandle()
         if currentChunkIndex >= 0 {
-            session.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
+            session?.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
             currentChunkIndex = -1
         }
     }
@@ -2109,7 +2131,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func handleForegroundWake() {
-        guard !isCancelled, !isFinished, session.valid else { return }
+        guard !isCancelled, !isFinished, let session = self.session, session.valid else { return }
         LocalCacheProxyLog.shared.log("FD [\(startByte)]: Foreground wake -> reconnecting continuous stream from \(streamOffset)...")
         reconnect(reason: "foreground wake")
     }
@@ -2123,7 +2145,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
         urlSession = nil
         cleanupFileHandle()
         if currentChunkIndex >= 0 {
-            session.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
+            session?.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
             currentChunkIndex = -1
         }
         stopWatchdog()
@@ -2138,7 +2160,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func onClientWaiting(chunkIndex: Int64) {
-        guard session.valid, !isCancelled, !isFinished, chunkIndex >= 0 else { return }
+        guard let session = self.session, session.valid, !isCancelled, !isFinished, chunkIndex >= 0 else { return }
         if session.cachedChunks.contains(chunkIndex) { return }
         if session.isRateLimited { return } // stay parked; backoff timer resumes
 
@@ -2156,7 +2178,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     private func reconnect(reason: String) {
-        guard !isCancelled, !isFinished, session.valid else { return }
+        guard !isCancelled, !isFinished, let session = self.session, session.valid else { return }
         guard !session.isRateLimited else { return } // backoff timer owns the retry
         let now = saminNow()
         // Prevent reconnect storms: enforce at least 6s cooldown between reconnects
@@ -2181,7 +2203,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     /// Re-opens the stream past a run of cached chunks starting at [offset].
     /// startStream() advances over the whole cached run itself.
     private func skipCachedRun(from offset: Int64) {
-        guard !isCancelled, !isFinished, session.valid else { return }
+        guard !isCancelled, !isFinished, let session = self.session, session.valid else { return }
         LocalCacheProxyLog.shared.log("FD [\(startByte)]: Chunk \(offset / saminProxyChunkBytes) already cached -> skipping cached run")
         task?.cancel()
         task = nil
@@ -2199,7 +2221,8 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
 
     private func startWatchdog() {
         stopWatchdog()
-        let timer = DispatchSource.makeTimerSource(queue: session.server.queue)
+        guard let queue = server?.queue else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2.0, repeating: 1.0)
         timer.setEventHandler { [weak self] in
             self?.checkWatchdog()
@@ -2214,7 +2237,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     private func checkWatchdog() {
-        guard !isCancelled, !isFinished, session.valid, task != nil else { return }
+        guard !isCancelled, !isFinished, let session = self.session, session.valid, task != nil else { return }
         guard !session.isRateLimited else { return } // backoff timer owns the retry
         let now = saminNow()
         let idle = now - lastByteUptime
@@ -2240,8 +2263,12 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        self.session.server.queue.async { [weak self] in
-            guard let self, !self.isCancelled, self.session.valid else {
+        guard let server = self.server else {
+            completionHandler(.cancel)
+            return
+        }
+        server.queue.async { [weak self] in
+            guard let self, let proxySession = self.session, !self.isCancelled, proxySession.valid else {
                 completionHandler(.cancel)
                 return
             }
@@ -2252,26 +2279,26 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
             }
 
             let code = http.statusCode
-            self.session.lastUpstreamStatus = code
+            proxySession.lastUpstreamStatus = code
             if let ar = http.value(forHTTPHeaderField: "Accept-Ranges") {
-                self.session.upstreamAcceptRanges = ar
+                proxySession.upstreamAcceptRanges = ar
             }
             if code == 206 || code == 200 {
-                self.session.clearRateLimit()
+                proxySession.clearRateLimit()
                 var lowered: [String: String] = [:]
                 http.allHeaderFields.forEach { k, v in
                     if let ks = k as? String, let vs = v as? String {
                         lowered[ks.lowercased()] = vs
                     }
                 }
-                if self.session.contentType == nil, let type = lowered["content-type"] {
-                    self.session.contentType = type
+                if proxySession.contentType == nil, let type = lowered["content-type"] {
+                    proxySession.contentType = type
                 }
                 // Only used when the HEAD probe never produced a size (common on
                 // debrid/CDN links) — without this, clients parked in headWaiters
                 // would never be woken and the player would hang on first load.
                 var discoveredSize: Int64?
-                if self.session.totalSize == nil || self.session.totalSize == 0 {
+                if proxySession.totalSize == nil || proxySession.totalSize == 0 {
                     if let cr = lowered["content-range"], let total = ProxyConnectionTotal.parse(cr) {
                         discoveredSize = total
                         LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Discovered totalSize=\(total) from Content-Range")
@@ -2285,8 +2312,8 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
                     }
                 }
                 if let discoveredSize {
-                    self.session.totalSize = discoveredSize
-                    self.session.maybeBuildMediaIndex()
+                    proxySession.totalSize = discoveredSize
+                    proxySession.maybeBuildMediaIndex()
                 }
 
                 if code == 200 && self.streamOffset > 0 {
@@ -2299,7 +2326,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
                 // Wake parked clients only after this task is allowed to run, so the
                 // pump can't cancel the downloader from inside its own callback.
                 if discoveredSize != nil {
-                    self.session.notifyHeadersAvailable()
+                    proxySession.notifyHeadersAvailable()
                 }
             } else if code == 429 || code == 503 {
                 // Upstream is throttling us (typical for Cloudflare Worker
@@ -2311,24 +2338,24 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
                 if let retryHeader {
                     backoff = min(max(retryHeader, 5), 300)
                 } else {
-                    backoff = min(15 * pow(2.0, Double(min(self.session.consecutiveRateLimits, 4))), 300)
+                    backoff = min(15 * pow(2.0, Double(min(proxySession.consecutiveRateLimits, 4))), 300)
                 }
-                self.session.noteRateLimit(retryAfter: backoff)
+                proxySession.noteRateLimit(retryAfter: backoff)
                 self.lastErrorMessage = "rate limited (HTTP \(code)), retrying in \(Int(backoff))s"
-                LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Upstream rate limit HTTP \(code). Backing off \(Int(backoff))s (consecutive=\(self.session.consecutiveRateLimits)). No reconnects until backoff expires.")
+                LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Upstream rate limit HTTP \(code). Backing off \(Int(backoff))s (consecutive=\(proxySession.consecutiveRateLimits)). No reconnects until backoff expires.")
                 self.task = nil
                 self.urlSession?.invalidateAndCancel()
                 self.urlSession = nil
                 self.cleanupFileHandle()
                 if self.currentChunkIndex >= 0 {
-                    self.session.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
+                    proxySession.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
                     self.currentChunkIndex = -1
                 }
-                self.session.server.queue.asyncAfter(deadline: .now() + backoff) { [weak self] in
-                    guard let self, !self.isCancelled, !self.isFinished, self.session.valid else { return }
-                    guard !self.session.isRateLimited else { return } // superseded by a newer backoff
+                server.queue.asyncAfter(deadline: .now() + backoff) { [weak self] in
+                    guard let self, !self.isCancelled, !self.isFinished, let proxySession = self.session, proxySession.valid else { return }
+                    guard !proxySession.isRateLimited else { return } // superseded by a newer backoff
                     if self.isFinished {
-                        self.session.startBackwardDownloadIfNeeded()
+                        proxySession.startBackwardDownloadIfNeeded()
                         return
                     }
                     LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Rate-limit backoff expired, resuming from \(self.streamOffset)...")
@@ -2344,16 +2371,16 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !isCancelled, !data.isEmpty else { return }
-        self.session.server.queue.async { [weak self] in
+        guard !data.isEmpty, let server = self.server else { return }
+        server.queue.async { [weak self] in
             // Ignore bytes from a superseded request (reconnect / cached-run
             // skip): they belong to a different offset than streamOffset now.
-            guard let self, !self.isCancelled, self.session.valid, dataTask === self.task else { return }
-            self.processIncoming(data: data)
+            guard let self, !self.isCancelled, let proxySession = self.session, proxySession.valid, dataTask === self.task else { return }
+            self.processIncoming(data: data, session: proxySession)
         }
     }
 
-    private func processIncoming(data: Data) {
+    private func processIncoming(data: Data, session: ProxySession) {
         session.recordBytesReceived(data.count)
         totalBytesReceived += Int64(data.count)
         lastByteUptime = saminNow()
@@ -2377,7 +2404,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
             let take = min(Int64(remaining.count), roomInChunk)
             let piece = remaining.prefix(Int(take))
 
-            writePiece(chunkIndex: chunkIdx, offset: chunkOffset, piece: piece)
+            writePiece(chunkIndex: chunkIdx, offset: chunkOffset, piece: piece, session: session)
 
             cursor += take
             streamOffset += take
@@ -2391,7 +2418,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
         }
     }
 
-    private func writePiece(chunkIndex: Int64, offset: Int64, piece: Data) {
+    private func writePiece(chunkIndex: Int64, offset: Int64, piece: Data, session: ProxySession) {
         currentChunkIndex = chunkIndex
 
         if fileHandle == nil || fileHandleChunk != chunkIndex {
@@ -2454,8 +2481,9 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        self.session.server.queue.async { [weak self] in
-            guard let self, !self.isCancelled else { return }
+        guard let server = self.server else { return }
+        server.queue.async { [weak self] in
+            guard let self, !self.isCancelled, let proxySession = self.session else { return }
             if let error = error as NSError?, error.code == NSURLErrorCancelled {
                 return
             }
@@ -2463,19 +2491,19 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
             if let error {
                 self.lastErrorMessage = error.localizedDescription
                 LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Disconnect error: '\(error.localizedDescription)' at offset \(self.streamOffset)")
-                if self.retryCount < self.maxRetries && self.session.valid {
+                if self.retryCount < self.maxRetries && proxySession.valid {
                     self.retryCount += 1
                     LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Auto-retrying (\(self.retryCount)/\(self.maxRetries)) from \(self.streamOffset)...")
                     self.cleanupFileHandle()
                     if self.currentChunkIndex >= 0 {
-                        self.session.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
+                        proxySession.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
                         self.currentChunkIndex = -1
                     }
                     self.urlSession?.invalidateAndCancel()
                     self.task = nil
                     self.urlSession = nil
-                    self.session.server.queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                        guard let self, !self.isCancelled, self.session.valid else { return }
+                    server.queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        guard let self, !self.isCancelled, let proxySession = self.session, proxySession.valid else { return }
                         self.startStream(from: self.streamOffset)
                     }
                     return
@@ -2483,15 +2511,15 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
             }
 
             // Normal completion / EOF
-            if let total = self.session.totalSize, total > 0, self.streamOffset >= total {
+            if let total = proxySession.totalSize, total > 0, self.streamOffset >= total {
                 self.finish(failed: false)
-            } else if self.session.valid && self.retryCount < self.maxRetries {
+            } else if proxySession.valid && self.retryCount < self.maxRetries {
                 // Connection ended prematurely without error (server closed Keep-Alive stream)
                 self.retryCount += 1
                 LocalCacheProxyLog.shared.log("FD [\(self.startByte)]: Stream closed cleanly by server at \(self.streamOffset), auto-resuming from \(self.streamOffset)...")
                 self.cleanupFileHandle()
                 if self.currentChunkIndex >= 0 {
-                    self.session.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
+                    proxySession.releaseChunkWrite(chunkIndex: self.currentChunkIndex, owner: "forward")
                     self.currentChunkIndex = -1
                 }
                 self.urlSession?.invalidateAndCancel()
@@ -2510,7 +2538,7 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
         stopWatchdog()
         cleanupFileHandle()
         if currentChunkIndex >= 0 {
-            session.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
+            session?.releaseChunkWrite(chunkIndex: currentChunkIndex, owner: "forward")
             currentChunkIndex = -1
         }
         urlSession?.invalidateAndCancel()
@@ -2519,11 +2547,11 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
 
         if !failed {
             LocalCacheProxyLog.shared.log("FD [\(startByte)]: Continuous forward download finished successfully at EOF")
-            session.onForwardCompleted(startByte: startByte)
+            session?.onForwardCompleted(startByte: startByte)
         } else {
             LocalCacheProxyLog.shared.log("FD [\(startByte)]: Continuous download failed permanently")
-            session.forwardDownloader = nil
-            session.notifyDownloadFailed()
+            session?.forwardDownloader = nil
+            session?.notifyDownloadFailed()
         }
     }
 }
@@ -2531,7 +2559,8 @@ final class ForwardDownloader: NSObject, URLSessionDataDelegate {
 // MARK: - Backward Downloader (Runs only after Forward caching completes)
 
 final class BackwardDownloader: NSObject, URLSessionDataDelegate {
-    unowned let session: ProxySession
+    private weak var session: ProxySession?
+    private weak var server: LocalCacheProxyServer?
     let chunkIndex: Int64
     private var task: URLSessionDataTask?
     private var urlSession: URLSession?
@@ -2542,13 +2571,14 @@ final class BackwardDownloader: NSObject, URLSessionDataDelegate {
 
     init(session: ProxySession, chunkIndex: Int64) {
         self.session = session
+        self.server = session.server
         self.chunkIndex = chunkIndex
     }
 
     func start() {
-        guard session.valid, let total = session.totalSize, total > 0,
+        guard let session = self.session, session.valid, let total = session.totalSize, total > 0,
               let url = URL(string: session.sourceUrl) else {
-            session.onBackwardChunkCompleted(chunkIndex: chunkIndex, success: false)
+            session?.onBackwardChunkCompleted(chunkIndex: chunkIndex, success: false)
             return
         }
 
@@ -2639,56 +2669,74 @@ final class BackwardDownloader: NSObject, URLSessionDataDelegate {
     }
 
     func cancel() {
+        guard !isCancelled else { return }
         isCancelled = true
         task?.cancel()
+        task = nil
         urlSession?.invalidateAndCancel()
+        urlSession = nil
         try? fileHandle?.close()
         fileHandle = nil
-        session.releaseChunkWrite(chunkIndex: chunkIndex)
+        session?.releaseChunkWrite(chunkIndex: chunkIndex, owner: "fetch")
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse else {
+        guard let server = self.server else {
             completionHandler(.cancel)
             return
         }
-        self.session.lastUpstreamStatus = http.statusCode
-        if http.statusCode == 206 {
-            completionHandler(.allow)
-        } else {
-            // A dedicated fetch needs an exact range. HTTP 200 means the server
-            // ignored Range and is sending the whole file from byte 0, which we
-            // cannot place into a mid-file chunk — fail it rather than write
-            // wrong bytes; the forward stream handles such hosts.
-            completionHandler(.cancel)
+        server.queue.async { [weak self] in
+            guard let self, !self.isCancelled, let proxySession = self.session, proxySession.valid, dataTask === self.task,
+                  let http = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                return
+            }
+            proxySession.lastUpstreamStatus = http.statusCode
+            if http.statusCode == 206 {
+                completionHandler(.allow)
+            } else {
+                // A dedicated fetch needs an exact range. HTTP 200 means the server
+                // ignored Range and is sending the whole file from byte 0, which we
+                // cannot place into a mid-file chunk — fail it rather than write
+                // wrong bytes; the forward stream handles such hosts.
+                completionHandler(.cancel)
+            }
         }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !isCancelled, !data.isEmpty, let h = fileHandle else { return }
-        do {
-            try h.seek(toOffset: UInt64(receivedBytes))
-            try h.write(contentsOf: data)
-            receivedBytes += Int64(data.count)
-            self.session.server.queue.async { [weak self] in
-                guard let self, !self.isCancelled else { return }
-                self.session.recordBytesReceived(data.count)
-                self.session.bytesWrittenByChunk[self.chunkIndex] = self.receivedBytes
-                self.session.notifyDataAvailable(chunkIndex: self.chunkIndex)
+        guard !data.isEmpty, let server = self.server else { return }
+        server.queue.async { [weak self] in
+            guard let self, !self.isCancelled, let proxySession = self.session, proxySession.valid,
+                  dataTask === self.task, let h = self.fileHandle else { return }
+            do {
+                try h.seek(toOffset: UInt64(self.receivedBytes))
+                try h.write(contentsOf: data)
+                self.receivedBytes += Int64(data.count)
+                proxySession.recordBytesReceived(data.count)
+                proxySession.bytesWrittenByChunk[self.chunkIndex] = self.receivedBytes
+                proxySession.notifyDataAvailable(chunkIndex: self.chunkIndex)
+            } catch {
+                LocalCacheProxyLog.shared.log("BD [\(self.chunkIndex)]: File write error: \(error.localizedDescription)")
             }
-        } catch { }
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        try? fileHandle?.close()
-        fileHandle = nil
-        let success = (error == nil && receivedBytes >= expectedBytes && !isCancelled)
-        self.session.server.queue.async { [weak self] in
-            guard let self, self.session.valid, !self.isCancelled else { return }
+        guard let server = self.server else { return }
+        server.queue.async { [weak self] in
+            guard let self else { return }
+            try? self.fileHandle?.close()
+            self.fileHandle = nil
+            self.task = nil
+            self.urlSession?.finishTasksAndInvalidate()
+            self.urlSession = nil
+            guard !self.isCancelled, let proxySession = self.session, proxySession.valid else { return }
+            let success = (error == nil && self.receivedBytes >= self.expectedBytes)
             if success {
-                self.session.markCached(self.chunkIndex)
+                proxySession.markCached(self.chunkIndex)
             }
-            self.session.onBackwardChunkCompleted(chunkIndex: self.chunkIndex, success: success)
+            proxySession.onBackwardChunkCompleted(chunkIndex: self.chunkIndex, success: success)
         }
     }
 }
@@ -2749,19 +2797,21 @@ final class ProxyConnection {
     }
 
     private func receive() {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self else { return }
-            if error != nil || data == nil {
+            if error != nil {
                 self.close()
                 return
             }
-            if let data { self.buffer.append(data) }
+            if let data, !data.isEmpty { self.buffer.append(data) }
             if self.buffer.count > 65536 {
                 self.close()
                 return
             }
             if let request = ProxyRequest.parse(self.buffer) {
                 self.handle(request)
+            } else if isComplete || data == nil {
+                self.close()
             } else {
                 self.receive()
             }
@@ -2847,7 +2897,8 @@ final class ProxyConnection {
         cancelHeadersWaitTimer()
         guard !closed, !headersSent, let session = server.session(for: sessionKey) else { return }
         let start = pendingStart
-        let total = session.totalSize ?? (pendingEnd.map { $0 + 1 } ?? Int64.max)
+        let fallbackTotal = pendingEnd.map { $0 < Int64.max ? $0 + 1 : Int64.max } ?? Int64.max
+        let total = session.totalSize ?? fallbackTotal
         let end = min(pendingEnd ?? (total - 1), total - 1)
         guard end >= start else {
             respondNow(status: 416, headers: [("Content-Length", "0")], body: nil)
@@ -2941,7 +2992,8 @@ final class ProxyConnection {
         if chunkOffset < available {
             let bytesAhead = available - chunkOffset
             let forwardActive = session.forwardDownloader != nil && !(session.forwardDownloader?.isFinished ?? false)
-            let isAtStreamEnd = (streamOffset + bytesAhead > streamEnd) || (session.totalSize != nil && streamOffset + bytesAhead >= session.totalSize!)
+            let atTotalEnd = session.totalSize.map { streamOffset + bytesAhead >= $0 } ?? false
+            let isAtStreamEnd = (streamOffset + bytesAhead > streamEnd) || atTotalEnd
 
             // Pre-buffering margin (shock absorber):
             // If the connection was waiting for live data, avoid leaking tiny 16KB starved packets to MPV.
@@ -3369,7 +3421,8 @@ struct LineScanner {
 /// cannot cache are answered with a redirect to the upstream playlist, which
 /// keeps playback working exactly as before this layer existed.
 final class HLSStreamState {
-    private unowned let session: ProxySession
+    private weak var session: ProxySession?
+    private weak var server: LocalCacheProxyServer?
 
     private struct SegmentRef {
         let index: Int
@@ -3408,6 +3461,7 @@ final class HLSStreamState {
 
     init(session: ProxySession) {
         self.session = session
+        self.server = session.server
         self.upstreamHeaders = HLSStreamState.headersWithDefaultReferer(session.headers, for: session.sourceUrl)
         self.upstreamPlaylistUrl = URL(string: session.sourceUrl)
         LocalCacheProxyLog.shared.log("HLS [\(session.key)]: segment-cache session created for \(URL(string: session.sourceUrl)?.host ?? "?")")
@@ -3443,8 +3497,8 @@ final class HLSStreamState {
     /// server queue; also gives a previously-unsupported playlist one more
     /// chance with the new URL before falling back to the redirect.
     func setUpstream(_ sourceUrl: String, _ headers: [String: String]) {
-        session.server.queue.async { [weak self] in
-            guard let self, self.session.valid else { return }
+        server?.queue.async { [weak self] in
+            guard let self, let session = self.session, session.valid else { return }
             self.upstreamHeaders = HLSStreamState.headersWithDefaultReferer(headers, for: sourceUrl)
             self.upstreamPlaylistUrl = URL(string: sourceUrl)
             self.playlistFetchedOnce = false
@@ -3460,8 +3514,12 @@ final class HLSStreamState {
     /// (/s/<key>/playlist.m3u8, /s/<key>/seg/<i>, /s/<key>/key/<i>,
     /// /s/<key>/map/<i>). Always called on the server queue.
     func serve(subpath: String, connection: ProxyConnection) {
-        session.server.queue.async { [weak self] in
-            guard let self, self.session.valid else {
+        guard let server = self.server else {
+            connection.respondNow(status: 404, headers: [("Content-Length", "0")], body: nil)
+            return
+        }
+        server.queue.async { [weak self] in
+            guard let self, let session = self.session, session.valid else {
                 connection.respondNow(status: 404, headers: [("Content-Length", "0")], body: nil)
                 return
             }
@@ -3482,8 +3540,9 @@ final class HLSStreamState {
     }
 
     private func requestPlaylist(connection: ProxyConnection) {
+        let sessionKey = session?.key ?? "?"
         if let reason = passthroughReason, let upstream = upstreamPlaylistUrl {
-            LocalCacheProxyLog.shared.log("HLS [\(session.key)]: redirecting player to upstream playlist (segment cache inactive: \(reason))")
+            LocalCacheProxyLog.shared.log("HLS [\(sessionKey)]: redirecting player to upstream playlist (segment cache inactive: \(reason))")
             connection.respondNow(status: 302, headers: [("Location", upstream.absoluteString), ("Content-Length", "0")], body: nil)
             return
         }
@@ -3514,11 +3573,11 @@ final class HLSStreamState {
             }
             return
         }
-        guard !segments.isEmpty else {
+        guard !segments.isEmpty, let session = self.session, let server = self.server else {
             connection.respondNow(status: 404, headers: [("Content-Length", "0")], body: nil)
             return
         }
-        let port = session.server.port
+        let port = server.port
         let maxDuration = segments.map { $0.duration }.max() ?? 0.0
         var text = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n"
         text += "#EXT-X-TARGETDURATION:\(Int(ceil(maxDuration)))\n"
@@ -3589,6 +3648,10 @@ final class HLSStreamState {
     }
 
     private func serveSegmentFromDisk(index: Int, connection: ProxyConnection) {
+        guard let session = self.session else {
+            connection.respondNow(status: 404, headers: [("Content-Length", "0")], body: nil)
+            return
+        }
         let url = session.dir.appendingPathComponent("seg_\(index).bin")
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             cachedSegments.remove(index)
@@ -3609,6 +3672,7 @@ final class HLSStreamState {
     // MARK: Fetches
 
     private func ensureSegmentFetch(index: Int, reason: String) {
+        guard let session = self.session, let server = self.server else { return }
         guard passthroughReason == nil else { return }
         guard index >= 0, index < segments.count else { return }
         if cachedSegments.contains(index) { return }
@@ -3617,26 +3681,26 @@ final class HLSStreamState {
         activeFetches[index] = reason
         let seg = segments[index]
         let request = Self.makeRequest(url: seg.url, headers: upstreamHeaders)
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        URLSession.shared.dataTask(with: request) { [weak self, weak server] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let payload = (error == nil && status == 200) ? data : nil
-            self?.session.server.queue.async { [weak self] in
-                guard let self, self.session.valid else { return }
+            server?.queue.async { [weak self] in
+                guard let self, let session = self.session, session.valid else { return }
                 self.activeFetches.removeValue(forKey: index)
                 if let payload, !payload.isEmpty {
                     do {
-                        try payload.write(to: self.session.dir.appendingPathComponent("seg_\(index).bin"), options: .atomic)
+                        try payload.write(to: session.dir.appendingPathComponent("seg_\(index).bin"), options: .atomic)
                         self.cachedSegments.insert(index)
                         self.cachedBytesTotal += Int64(payload.count)
                         self.recordBytes(Int64(payload.count))
                         self.resolveSegmentWaiters(index: index, success: true)
                         self.prefetchAhead()
                     } catch {
-                        LocalCacheProxyLog.shared.log("HLS [\(self.session.key)]: segment \(index) write failed: \(error.localizedDescription)")
+                        LocalCacheProxyLog.shared.log("HLS [\(session.key)]: segment \(index) write failed: \(error.localizedDescription)")
                         self.resolveSegmentWaiters(index: index, success: false)
                     }
                 } else {
-                    LocalCacheProxyLog.shared.log("HLS [\(self.session.key)]: segment \(index) fetch failed (HTTP \(status)) \(error?.localizedDescription ?? "")")
+                    LocalCacheProxyLog.shared.log("HLS [\(session.key)]: segment \(index) fetch failed (HTTP \(status)) \(error?.localizedDescription ?? "")")
                     self.resolveSegmentWaiters(index: index, success: false)
                 }
             }
@@ -3658,11 +3722,11 @@ final class HLSStreamState {
     /// Re-kicks fetches for parked connections so a transient failure or a
     /// fetch that died while suspended cannot strand playback.
     private func scheduleSegmentWatchdogIfNeeded() {
-        guard segmentWatchdog == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: session.server.queue)
+        guard segmentWatchdog == nil, let queue = server?.queue else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 3.0, repeating: 3.0)
         timer.setEventHandler { [weak self] in
-            guard let self, self.session.valid else { return }
+            guard let self, let session = self.session, session.valid else { return }
             for index in self.segmentWaiters.keys.sorted() where !(self.segmentWaiters[index]?.isEmpty ?? true) {
                 if self.cachedSegments.contains(index) {
                     self.resolveSegmentWaiters(index: index, success: true)
@@ -3676,7 +3740,7 @@ final class HLSStreamState {
     }
 
     private func serveKeyOrMap(index: Int, isMap: Bool, connection: ProxyConnection) {
-        guard let upstream = isMap ? mapsBySegment[index]?.uri : keysBySegment[index]?.uri else {
+        guard let session = self.session, let upstream = isMap ? mapsBySegment[index]?.uri : keysBySegment[index]?.uri else {
             connection.respondNow(status: 404, headers: [("Content-Length", "0")], body: nil)
             return
         }
@@ -3691,27 +3755,27 @@ final class HLSStreamState {
     }
 
     private func ensureSmallResource(name: String, upstream: URL, isMap: Bool) {
-        guard !inFlightSmall.contains(name) else { return }
+        guard !inFlightSmall.contains(name), let server = self.server else { return }
         inFlightSmall.insert(name)
         let request = Self.makeRequest(url: upstream, headers: upstreamHeaders)
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        URLSession.shared.dataTask(with: request) { [weak self, weak server] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let payload = (error == nil && status == 200) ? data : nil
-            self?.session.server.queue.async { [weak self] in
-                guard let self, self.session.valid else { return }
+            server?.queue.async { [weak self] in
+                guard let self, let session = self.session, session.valid else { return }
                 self.inFlightSmall.remove(name)
                 let waiters = self.smallWaiters.filter { $0.name == name }
                 self.smallWaiters.removeAll { $0.name == name }
                 if let payload, !payload.isEmpty {
-                    try? payload.write(to: self.session.dir.appendingPathComponent(name), options: .atomic)
+                    try? payload.write(to: session.dir.appendingPathComponent(name), options: .atomic)
                     self.cachedBytesTotal += Int64(payload.count)
                     self.recordBytes(Int64(payload.count))
                     for waiter in waiters {
                         waiter.connection.respondNow(status: 200, headers: [("Content-Type", isMap ? "video/mp4" : "application/octet-stream"), ("Content-Length", "\(payload.count)"), ("Connection", "close")], body: payload)
                     }
-                    LocalCacheProxyLog.shared.log("HLS [\(self.session.key)]: cached \(isMap ? "map" : "key") \(name) (\(payload.count) B, waiters=\(waiters.count))")
+                    LocalCacheProxyLog.shared.log("HLS [\(session.key)]: cached \(isMap ? "map" : "key") \(name) (\(payload.count) B, waiters=\(waiters.count))")
                 } else {
-                    LocalCacheProxyLog.shared.log("HLS [\(self.session.key)]: \(isMap ? "map" : "key") \(name) fetch failed (HTTP \(status)) \(error?.localizedDescription ?? "")")
+                    LocalCacheProxyLog.shared.log("HLS [\(session.key)]: \(isMap ? "map" : "key") \(name) fetch failed (HTTP \(status)) \(error?.localizedDescription ?? "")")
                     for waiter in waiters {
                         waiter.connection.respondNow(status: 502, headers: [("Content-Length", "0")], body: nil)
                     }
@@ -3735,19 +3799,19 @@ final class HLSStreamState {
             completion?()
             return
         }
-        guard let base = upstreamPlaylistUrl else {
+        guard let base = upstreamPlaylistUrl, let server = self.server else {
             completion?()
             return
         }
         inFlightPlaylistFetch = true
         var request = Self.makeRequest(url: base, headers: upstreamHeaders)
         request.timeoutInterval = 30
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        URLSession.shared.dataTask(with: request) { [weak self, weak server] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let payload = (error == nil && status == 200) ? data : nil
             let errText = error?.localizedDescription
-            self?.session.server.queue.async { [weak self] in
-                guard let self, self.session.valid else { return }
+            server?.queue.async { [weak self] in
+                guard let self, let session = self.session, session.valid else { return }
                 self.inFlightPlaylistFetch = false
                 self.playlistFetchedOnce = true
                 self.lastPlaylistStatus = status
@@ -3758,7 +3822,7 @@ final class HLSStreamState {
                     // waiters get a 302 to the upstream playlist, which is
                     // exactly pre-feature behavior (mpv still buffers via its
                     // own demuxer cache on the direct URL).
-                    LocalCacheProxyLog.shared.log("HLS [\(self.session.key)]: playlist fetch failed (HTTP \(status)); falling back to upstream redirect \(errText ?? "")")
+                    LocalCacheProxyLog.shared.log("HLS [\(session.key)]: playlist fetch failed (HTTP \(status)); falling back to upstream redirect \(errText ?? "")")
                     self.enterPassthrough("playlist fetch failed (HTTP \(status))")
                     completion?()
                     return
@@ -3786,7 +3850,7 @@ final class HLSStreamState {
             mapsBySegment = playlist.maps
             totalDuration = playlist.totalDuration
             cachedSegments = cachedSegments.intersection(Set(refs.indices))
-            LocalCacheProxyLog.shared.log("HLS [\(session.key)]: parsed media playlist (\(refs.count) segments, \(String(format: "%.0f", totalDuration))s, keys=\(playlist.keys.count), maps=\(playlist.maps.count))")
+            LocalCacheProxyLog.shared.log("HLS [\(session?.key ?? "?")]: parsed media playlist (\(refs.count) segments, \(String(format: "%.0f", totalDuration))s, keys=\(playlist.keys.count), maps=\(playlist.maps.count))")
             prefetchAhead()
             completion?()
         case .master(let variantUrl):
@@ -3797,7 +3861,7 @@ final class HLSStreamState {
             }
             bestVariantUrl = variantUrl
             upstreamPlaylistUrl = variantUrl
-            LocalCacheProxyLog.shared.log("HLS [\(session.key)]: master playlist -> chasing variant \(variantUrl.lastPathComponent)")
+            LocalCacheProxyLog.shared.log("HLS [\(session?.key ?? "?")]: master playlist -> chasing variant \(variantUrl.lastPathComponent)")
             // Defer the completion until the chased variant resolves. Flushing parked
             // /playlist waiters here (while segments is still empty for a master) would
             // hit servePlaylist's empty-segments guard and return an empty 404, which mpv
@@ -3815,7 +3879,7 @@ final class HLSStreamState {
         segments = []
         keysBySegment = [:]
         mapsBySegment = [:]
-        LocalCacheProxyLog.shared.log("HLS [\(session.key)]: segment cache inactive (\(why)) - playlist requests redirect to upstream")
+        LocalCacheProxyLog.shared.log("HLS [\(session?.key ?? "?")]: segment cache inactive (\(why)) - playlist requests redirect to upstream")
         flushPlaylistWaiters()
     }
 
@@ -3823,7 +3887,7 @@ final class HLSStreamState {
 
     func playheadUpdated() {
         guard passthroughReason == nil, !segments.isEmpty, totalDuration > 0 else { return }
-        guard let (posMs, durMs) = session.playheadMs, durMs > 0 else { return }
+        guard let (posMs, durMs) = session?.playheadMs, durMs > 0 else { return }
         let fraction = min(1.0, max(0.0, Double(posMs) / Double(durMs)))
         playheadSeconds = fraction * totalDuration
         prefetchAhead()
@@ -3850,7 +3914,8 @@ final class HLSStreamState {
     /// Only watched segments well behind the playhead are evicted, and only
     /// under the same low-space threshold the progressive cache uses.
     private func evictWatchedIfNeeded(current: Int) {
-        guard session.server.freeSpaceBytes() < saminProxyLowSpaceBytes else { return }
+        guard let session = self.session, let server = self.server,
+              server.freeSpaceBytes() < saminProxyLowSpaceBytes else { return }
         let keepBehind = 6
         for seg in segments where seg.index < current - keepBehind {
             guard cachedSegments.contains(seg.index) else { continue }

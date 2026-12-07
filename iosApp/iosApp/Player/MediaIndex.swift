@@ -230,8 +230,15 @@ private func miForEachEBMLChild(_ d: Data, _ body: (UInt64, Data) -> Bool) {
         guard let (id, idLen) = miEbmlID(d, o),
               let (size, sizeLen) = miEbmlSize(d, o + idLen) else { return }
         let cs = o + idLen + sizeLen
-        let clen = size.map(Int.init) ?? (d.count - cs)
-        guard clen >= 0, cs + clen <= d.count else { return }
+        guard cs <= d.count else { return }
+        let remaining = d.count - cs
+        let clen: Int
+        if let size {
+            guard size <= UInt64(remaining) else { return }
+            clen = Int(size)
+        } else {
+            clen = remaining
+        }
         if !body(id, d.subdata(in: cs..<(cs + clen))) { return }
         o = cs + clen // zero-size elements still advance past their header
         if size == nil { return }
@@ -353,8 +360,10 @@ enum MediaIndexBuilder {
                     t = v
                 } else if id2 == 0xB7 { // CueTrackPositions
                     miForEachEBMLChild(c2) { id3, c3 in
-                        if id3 == 0xF1, let v = miUInt(c3, 0, c3.count) { // CueClusterPosition
-                            positions.append(segDataStart + Int64(v))
+                        if id3 == 0xF1, let v = miUInt(c3, 0, c3.count),
+                           let rel = Int64(exactly: v) { // CueClusterPosition
+                            let (abs, overflow) = segDataStart.addingReportingOverflow(rel)
+                            if !overflow { positions.append(abs) }
                         }
                         return true
                     }
@@ -396,7 +405,13 @@ enum MediaIndexBuilder {
         }
         guard seg.id == 0x18538067 else { return .unsupported("no Segment") } // Segment
         let segData = seg.dataStart
-        let segEnd: Int64 = seg.size.map { min(seg.dataStart + Int64($0), totalSize) } ?? totalSize
+        let segEnd: Int64
+        if let s = seg.size, let signedSize = Int64(exactly: s) {
+            let (end, overflow) = seg.dataStart.addingReportingOverflow(signedSize)
+            segEnd = overflow ? totalSize : min(end, totalSize)
+        } else {
+            segEnd = totalSize
+        }
 
         var seeks: [UInt64: UInt64] = [:]
         var timescale: UInt64 = 1_000_000
@@ -406,18 +421,35 @@ enum MediaIndexBuilder {
         var cursor = segData
         var steps = 0
         var missingRange: Range<Int64>?
+        let safeMissingEnd: (Int64, UInt64?) -> Int64 = { start, rawSize in
+            let fallback: Int64 = 12
+            let span: Int64
+            if let rawSize, let signed = Int64(exactly: rawSize), signed > 0 {
+                span = min(signed, totalSize)
+            } else {
+                span = fallback
+            }
+            let (end, overflow) = start.addingReportingOverflow(span)
+            return overflow ? totalSize : min(end, totalSize)
+        }
         walk: while cursor < segEnd, steps < 5000 {
             steps += 1
             guard let eh = fileElementHeader(reader, at: cursor) else {
-                missingRange = cursor..<(cursor + 12)
+                missingRange = cursor..<safeMissingEnd(cursor, nil)
                 break walk
             }
-            let elEnd: Int64? = eh.size.map { eh.dataStart + Int64($0) }
+            let elEnd: Int64?
+            if let sz = eh.size, let signed = Int64(exactly: sz) {
+                let (end, overflow) = eh.dataStart.addingReportingOverflow(signed)
+                elEnd = overflow ? nil : end
+            } else {
+                elEnd = nil
+            }
             switch eh.id {
             case 0x114D9B74: // SeekHead
                 guard let s = eh.size, s <= 2 * 1024 * 1024,
                       let dd = reader.read(offset: eh.dataStart, count: Int(s)) else {
-                    missingRange = eh.dataStart..<(eh.dataStart + Int64(eh.size ?? 12))
+                    missingRange = eh.dataStart..<safeMissingEnd(eh.dataStart, eh.size)
                     break walk
                 }
                 for (k, v) in parseSeekHead(dd) { seeks[k] = v }
@@ -425,7 +457,7 @@ enum MediaIndexBuilder {
             case 0x1549A966: // Info
                 guard let s = eh.size, s <= 1024 * 1024,
                       let dd = reader.read(offset: eh.dataStart, count: Int(s)) else {
-                    missingRange = eh.dataStart..<(eh.dataStart + Int64(eh.size ?? 12))
+                    missingRange = eh.dataStart..<safeMissingEnd(eh.dataStart, eh.size)
                     break walk
                 }
                 let info = parseInfo(dd)
@@ -435,7 +467,7 @@ enum MediaIndexBuilder {
             case 0x1C53BB6B: // Cues
                 guard let s = eh.size, s <= 64 * 1024 * 1024,
                       let dd = reader.read(offset: eh.dataStart, count: Int(s)) else {
-                    missingRange = eh.dataStart..<(eh.dataStart + Int64(eh.size ?? 12))
+                    missingRange = eh.dataStart..<safeMissingEnd(eh.dataStart, eh.size)
                     break walk
                 }
                 cueTicks += parseCues(dd, segDataStart: segData)
@@ -453,9 +485,10 @@ enum MediaIndexBuilder {
         // Prefer indexed jumps: the walk may have stopped at an unskippable
         // element while the real targets sit elsewhere. Info first, so the
         // timescale is final before cue ticks are scaled to seconds.
-        if !haveDuration, let infoPos = seeks[0x1549A966] {
-            let abs = segData + Int64(infoPos)
-            if let ih = fileElementHeader(reader, at: abs), ih.id == 0x1549A966,
+        if !haveDuration, let infoPos = seeks[0x1549A966],
+           let signedPos = Int64(exactly: infoPos) {
+            let (abs, overflow) = segData.addingReportingOverflow(signedPos)
+            if !overflow, let ih = fileElementHeader(reader, at: abs), ih.id == 0x1549A966,
                let s = ih.size, s <= 1024 * 1024,
                let dd = reader.read(offset: ih.dataStart, count: Int(s))
             {
@@ -464,10 +497,12 @@ enum MediaIndexBuilder {
                 if info.ok { durationSec = info.durationSec; haveDuration = true }
             }
         }
-        if cueTicks.isEmpty, let cuesPos = seeks[0x1C53BB6B] {
-            let abs = segData + Int64(cuesPos)
+        if cueTicks.isEmpty, let cuesPos = seeks[0x1C53BB6B],
+           let signedPos = Int64(exactly: cuesPos) {
+            let (abs, overflow) = segData.addingReportingOverflow(signedPos)
+            guard !overflow else { return .unsupported("bad cues offset") }
             guard let ch = fileElementHeader(reader, at: abs) else {
-                return .needChunks(chunksCovering(abs..<(abs + 12), chunkBytes: reader.chunkBytes))
+                return .needChunks(chunksCovering(abs..<min(totalSize, abs.addingReportingOverflow(12).partialValue), chunkBytes: reader.chunkBytes))
             }
             if ch.id == 0x1C53BB6B, let s = ch.size, s <= 64 * 1024 * 1024 {
                 guard let dd = reader.read(offset: ch.dataStart, count: Int(s)) else {
@@ -624,7 +659,9 @@ enum MediaIndexBuilder {
                 moovSize = blen - hlen
                 break
             }
-            cursor += blen
+            let (nextCursor, overflow) = cursor.addingReportingOverflow(blen)
+            guard !overflow else { return .unsupported("box offset overflow") }
+            cursor = nextCursor
         }
         guard moovSize > 0 else { return .unsupported("moov not found") }
         guard moovSize <= 128 * 1024 * 1024 else { return .unsupported("moov too large") }

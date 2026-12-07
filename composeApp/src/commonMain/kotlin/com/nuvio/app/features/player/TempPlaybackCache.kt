@@ -1,6 +1,8 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.core.ui.NuvioToastController
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,7 +111,7 @@ object TempPlaybackCache {
 
     private val _status = MutableStateFlow<Map<Long, TempCacheStatus>>(emptyMap())
     val status: StateFlow<Map<Long, TempCacheStatus>> = _status.asStateFlow()
-    // Touched from the main thread (Compose effects / navigation dispose).
+    private val stateLock = SynchronizedObject()
     private val started = mutableSetOf<Long>()
     private val tailDone = mutableSetOf<Long>()
     private val proxied = mutableSetOf<Long>()
@@ -118,7 +120,7 @@ object TempPlaybackCache {
     private var sessionCounter = 0L
 
     /** True when this playback runs through the loopback proxy (iOS). */
-    fun isProxied(launchId: Long): Boolean = proxied.contains(launchId)
+    fun isProxied(launchId: Long): Boolean = synchronized(stateLock) { proxied.contains(launchId) }
 
     /**
      * Returns the URL the player should load. On platforms with a cache
@@ -174,17 +176,19 @@ object TempPlaybackCache {
             // Stream cannot be proxied (e.g. HLS or direct). If this launch had an
             // active proxy session, cleanly stop and delete it so previous episode's
             // downloaders and cache files don't linger.
-            val oldKey = activeSessionKeys.remove(launchId)
+            val oldKey = synchronized(stateLock) {
+                proxied.remove(launchId)
+                activeSessionKeys.remove(launchId)
+            }
             if (oldKey != null) {
                 runCatching { NuvioCacheProxyBridgeFactory.create()?.stopSession(oldKey) }
             }
-            proxied.remove(launchId)
             _status.update { current -> current - launchId }
             return sourceUrl to headers
         }
         val bridge = NuvioCacheProxyBridgeFactory.create() ?: return sourceUrl to headers
 
-        val existingKey = activeSessionKeys[launchId]
+        val existingKey = synchronized(stateLock) { activeSessionKeys[launchId] }
         if (!forceNewSession && existingKey != null) {
             // Reuse existing session for genuine debrid credential re-resolves of the
             // same stream. The Swift proxy updates upstream URL in-place without deleting cache.
@@ -197,17 +201,26 @@ object TempPlaybackCache {
 
         // New session (forceNewSession = true for next episode / stream switch,
         // different launchId, or reuse failed): tear down old session and disk directory.
-        val oldKey = activeSessionKeys.remove(launchId)
+        val (oldKey, key) = synchronized(stateLock) {
+            val prev = activeSessionKeys.remove(launchId)
+            val next = "p${launchId}_${++sessionCounter}"
+            activeSessionKeys[launchId] = next
+            prev to next
+        }
         if (oldKey != null) {
             runCatching { bridge.stopSession(oldKey) }
         }
-        val key = "p${launchId}_${++sessionCounter}"
-        activeSessionKeys[launchId] = key
         val local = runCatching {
             bridge.startSession(key, sourceUrl, encodeHeaders(headers))
         }.getOrNull().orEmpty()
-        if (local.isBlank()) return sourceUrl to headers
-        proxied.add(launchId)
+        if (local.isBlank()) {
+            synchronized(stateLock) {
+                if (activeSessionKeys[launchId] == key) activeSessionKeys.remove(launchId)
+                proxied.remove(launchId)
+            }
+            return sourceUrl to headers
+        }
+        synchronized(stateLock) { proxied.add(launchId) }
         _status.update { current ->
             current + (launchId to TempCacheStatus(launchId = launchId))
         }
@@ -221,8 +234,9 @@ object TempPlaybackCache {
         streamPos: Long = 0L,
         isPlaying: Boolean = true,
     ) {
-        if (!isProxied(launchId)) return
-        val key = activeSessionKeys[launchId] ?: return
+        val key = synchronized(stateLock) {
+            if (!proxied.contains(launchId)) null else activeSessionKeys[launchId]
+        } ?: return
         runCatching {
             NuvioCacheProxyBridgeFactory.create()
                 ?.setPlayhead(key, positionMs, durationMs, streamPos, isPlaying)
@@ -233,12 +247,16 @@ object TempPlaybackCache {
         if (bytes == null || bytes < 0L) "unknown" else "${bytes / 1024 / 1024} MB"
 
     suspend fun getDiagnosticReport(launchId: Long?): String = withContext(Dispatchers.Default) {
+        val (snapKey, snapProxied) = synchronized(stateLock) {
+            if (launchId == null) null to false
+            else activeSessionKeys[launchId] to proxied.contains(launchId)
+        }
         val header = buildString {
             appendLine("--- App-side session context ---")
             appendLine("launchId: ${launchId ?: "none"}")
             if (launchId != null) {
-                appendLine("sessionKey: ${activeSessionKeys[launchId] ?: "none"}")
-                appendLine("proxied (loopback cache): ${isProxied(launchId)}")
+                appendLine("sessionKey: ${snapKey ?: "none"}")
+                appendLine("proxied (loopback cache): $snapProxied")
                 appendLine("free space: ${formatMb(runCatching { TempPlaybackCachePlatform.freeSpaceBytes() }.getOrNull())} (mirror stops below ${LOW_SPACE_STOP_BYTES / 1024 / 1024} MB)")
                 val snapshot = _status.value[launchId]
                 if (snapshot != null) {
@@ -252,18 +270,18 @@ object TempPlaybackCache {
         }
         val bridge = NuvioCacheProxyBridgeFactory.create()
             ?: return@withContext header + "Local Cache Proxy is not active on this device/platform (Android/desktop use the background mirror; iOS uses the loopback proxy)."
-        val key = launchId?.let { activeSessionKeys[it] }
         val report = runCatching {
-            bridge.diagnosticReport(key.orEmpty())
+            bridge.diagnosticReport(snapKey.orEmpty())
         }.getOrNull().orEmpty()
         if (report.isBlank()) return@withContext header + "No diagnostic report returned from cache proxy server."
         header + report
     }
 
     fun refreshRanges(launchId: Long) {
-        if (!isProxied(launchId)) return
+        val key = synchronized(stateLock) {
+            if (!proxied.contains(launchId)) null else activeSessionKeys[launchId]
+        } ?: return
         val bridge = NuvioCacheProxyBridgeFactory.create() ?: return
-        val key = activeSessionKeys[launchId] ?: return
         val statsJson = runCatching {
             bridge.cacheStatsJson(key)
         }.getOrNull().orEmpty()
@@ -363,7 +381,7 @@ object TempPlaybackCache {
         durationMs: Long = 0L,
     ) {
         if (!shouldMirror(sourceUrl)) return
-        if (!started.add(launchId)) return
+        if (!synchronized(stateLock) { started.add(launchId) }) return
         // Samin debug proof-of-life: visible the moment the mirror begins.
         NuvioToastController.show("Temp save on")
         _status.update { current ->
@@ -401,7 +419,7 @@ object TempPlaybackCache {
                 val mb = ((done?.startBytes ?: 0L) + (done?.downloadedBytes ?: 0L)) / (1024L * 1024L)
                 // Samin debug proof-of-life: visible when the forward save ends.
                 NuvioToastController.show("Temp saved ${mb} MB")
-                if (tailDone.add(launchId)) {
+                if (synchronized(stateLock) { tailDone.add(launchId) }) {
                     maybeFetchHead(launchId, sourceUrl, headers)
                 }
             },
@@ -449,10 +467,12 @@ object TempPlaybackCache {
     }
 
     fun cancelAndDelete(launchId: Long) {
-        started.remove(launchId)
-        tailDone.remove(launchId)
-        proxied.remove(launchId)
-        val key = activeSessionKeys.remove(launchId) ?: "p$launchId"
+        val key = synchronized(stateLock) {
+            started.remove(launchId)
+            tailDone.remove(launchId)
+            proxied.remove(launchId)
+            activeSessionKeys.remove(launchId)
+        } ?: "p$launchId"
         runCatching {
             NuvioCacheProxyBridgeFactory.create()?.stopSession(key)
         }
@@ -462,10 +482,12 @@ object TempPlaybackCache {
 
     fun sweepOnColdStart() {
         // Only call at app cold start when no playback is active.
-        started.clear()
-        tailDone.clear()
-        activeSessionKeys.clear()
-        proxied.clear()
+        synchronized(stateLock) {
+            started.clear()
+            tailDone.clear()
+            activeSessionKeys.clear()
+            proxied.clear()
+        }
         runCatching {
             NuvioCacheProxyBridgeFactory.create()?.stopAllSessions()
         }
