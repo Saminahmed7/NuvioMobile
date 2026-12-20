@@ -741,6 +741,7 @@ internal object SettingsConfigTransfer {
         PlayerSettingsStorage.loadTouchGesturesEnabled()?.let { put("touch_gestures_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadSwipeToSeekEnabled()?.let { put("swipe_to_seek_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadSeekPreviewEnabled()?.let { put("seek_preview_enabled", encodeSyncBoolean(it)) }
+        PlayerSettingsStorage.loadSeekPreviewMobileDataEnabled()?.let { put("seek_preview_mobile_data_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadMovieRecommendationsEnabled()?.let { put("movie_recommendations_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadAutoShowSubtitlesOnRewindEnabled()?.let { put("auto_show_subtitles_on_rewind_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadAutoShowSubtitlesOnMuteEnabled()?.let { put("auto_show_subtitles_on_mute_enabled", encodeSyncBoolean(it)) }
@@ -765,8 +766,6 @@ internal object SettingsConfigTransfer {
         PlayerSettingsStorage.loadMapDV7ToHevc()?.let { put("map_d_v7_to_hevc", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadTunnelingEnabled()?.let { put("tunneling_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadAndroidAudioPassthroughEnabled()?.let { put("android_audio_passthrough_enabled", encodeSyncBoolean(it)) }
-        PlayerSettingsStorage.loadNightModeButtonEnabled()?.let { put("night_mode_button_enabled", encodeSyncBoolean(it)) }
-        PlayerSettingsStorage.loadNightModeEnabled()?.let { put("night_mode_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadExoNativeMemoryEnabled()?.let { put("exo_native_memory_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadCustomPlaybackBuffersEnabled()?.let { put("custom_playback_buffers_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadVodDiskCacheEnabled()?.let { put("vod_disk_cache_enabled", encodeSyncBoolean(it)) }
@@ -880,6 +879,7 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncBoolean("touch_gestures_enabled")?.let { PlayerSettingsStorage.saveTouchGesturesEnabled(it) }
         payload.decodeSyncBoolean("swipe_to_seek_enabled")?.let { PlayerSettingsStorage.saveSwipeToSeekEnabled(it) }
         payload.decodeSyncBoolean("seek_preview_enabled")?.let { PlayerSettingsStorage.saveSeekPreviewEnabled(it) }
+        payload.decodeSyncBoolean("seek_preview_mobile_data_enabled")?.let { PlayerSettingsStorage.saveSeekPreviewMobileDataEnabled(it) }
         payload.decodeSyncBoolean("movie_recommendations_enabled")?.let { PlayerSettingsStorage.saveMovieRecommendationsEnabled(it) }
         payload.decodeSyncBoolean("auto_show_subtitles_on_rewind_enabled")?.let { PlayerSettingsStorage.saveAutoShowSubtitlesOnRewindEnabled(it) }
         payload.decodeSyncBoolean("auto_show_subtitles_on_mute_enabled")?.let { PlayerSettingsStorage.saveAutoShowSubtitlesOnMuteEnabled(it) }
@@ -904,8 +904,6 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncBoolean("map_d_v7_to_hevc")?.let { PlayerSettingsStorage.saveMapDV7ToHevc(it) }
         payload.decodeSyncBoolean("tunneling_enabled")?.let { PlayerSettingsStorage.saveTunnelingEnabled(it) }
         payload.decodeSyncBoolean("android_audio_passthrough_enabled")?.let { PlayerSettingsStorage.saveAndroidAudioPassthroughEnabled(it) }
-        payload.decodeSyncBoolean("night_mode_button_enabled")?.let { PlayerSettingsStorage.saveNightModeButtonEnabled(it) }
-        payload.decodeSyncBoolean("night_mode_enabled")?.let { PlayerSettingsStorage.saveNightModeEnabled(it) }
         payload.decodeSyncBoolean("exo_native_memory_enabled")?.let { PlayerSettingsStorage.saveExoNativeMemoryEnabled(it) }
         payload.decodeSyncBoolean("custom_playback_buffers_enabled")?.let { PlayerSettingsStorage.saveCustomPlaybackBuffersEnabled(it) }
         payload.decodeSyncBoolean("vod_disk_cache_enabled")?.let { PlayerSettingsStorage.saveVodDiskCacheEnabled(it) }
