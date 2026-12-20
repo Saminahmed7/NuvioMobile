@@ -554,6 +554,13 @@ internal fun settingsSearchEntries(
         category = advancedCategory,
     )
     addPage(
+        page = SettingsPage.CrashReports,
+        key = "crash-reports",
+        title = stringResource(Res.string.settings_crash_reports),
+        description = stringResource(Res.string.settings_crash_reports_search_description),
+        category = advancedCategory,
+    )
+    addPage(
         page = SettingsPage.ContinueWatching,
         key = "continue-watching",
         title = continueWatchingPage,

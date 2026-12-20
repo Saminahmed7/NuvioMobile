@@ -306,6 +306,7 @@ jobs:
         if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           echo "--> Validating Swift syntax..."
+          xcrun --sdk iphoneos swiftc -parse iosApp/iosApp/CrashReporterNative.swift
           xcrun --sdk iphoneos swiftc -parse iosApp/iosApp/Player/LocalCacheProxy.swift
           xcrun --sdk iphoneos swiftc -parse iosApp/iosApp/Player/MediaIndex.swift
           xcrun --sdk iphoneos swiftc -parse iosApp/iosApp/Player/MPVPlayerBridge.swift

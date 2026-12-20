@@ -789,8 +789,12 @@ private fun MobileSettingsScreen(
                     isTablet = false,
                     rememberLastProfileEnabled = rememberLastProfileEnabled,
                     onDebugLogsClick = { onPageChange(SettingsPage.DebugLogs) },
+                    onCrashReportsClick = { onPageChange(SettingsPage.CrashReports) },
                 )
                 SettingsPage.DebugLogs -> debugLogsSettingsContent(
+                    isTablet = false,
+                )
+                SettingsPage.CrashReports -> crashReportsSettingsContent(
                     isTablet = false,
                 )
                 SettingsPage.Notifications -> notificationsSettingsContent(
@@ -1263,8 +1267,12 @@ private fun TabletSettingsScreen(
                         isTablet = true,
                         rememberLastProfileEnabled = rememberLastProfileEnabled,
                         onDebugLogsClick = { openInlinePage(SettingsPage.DebugLogs) },
+                        onCrashReportsClick = { openInlinePage(SettingsPage.CrashReports) },
                     )
                     SettingsPage.DebugLogs -> debugLogsSettingsContent(
+                        isTablet = true,
+                    )
+                    SettingsPage.CrashReports -> crashReportsSettingsContent(
                         isTablet = true,
                     )
                     SettingsPage.Notifications -> notificationsSettingsContent(

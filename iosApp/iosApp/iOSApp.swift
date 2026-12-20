@@ -6,6 +6,9 @@ struct iOSApp: App {
     @UIApplicationDelegateAdaptor(OrientationLockAppDelegate.self) private var appDelegate
 
     init() {
+        // Install crash reporting first so startup crashes are captured too.
+        NuvioCrashReporterRegistration.register()
+
         // Register proxy and player bridges before any Kotlin code runs
         NuvioCacheProxyRegistration.register()
         NuvioPlayerRegistration.register()

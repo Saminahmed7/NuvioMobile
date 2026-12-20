@@ -71,16 +71,16 @@ object InAppLogger {
             append("] ")
             append(trimmedMessage)
         }
-        appendEntry(
-            InAppLogEntry(
-                timestamp = timestamp,
-                level = level,
-                tag = safeTag,
-                category = deriveCategory(safeTag),
-                message = trimmedMessage,
-                line = line,
-            ),
+        val entry = InAppLogEntry(
+            timestamp = timestamp,
+            level = level,
+            tag = safeTag,
+            category = deriveCategory(safeTag),
+            message = trimmedMessage,
+            line = line,
         )
+        appendEntry(entry)
+        CrashReporter.onLogEntry(entry)
     }
 
     fun logMpv(platform: String, prefix: String, level: String, message: String) {

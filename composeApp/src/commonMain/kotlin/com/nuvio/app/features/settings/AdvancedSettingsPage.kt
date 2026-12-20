@@ -7,6 +7,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.logging.CrashReporter
 import com.nuvio.app.core.network.DnsProvider
 import com.nuvio.app.core.network.DnsSettingsRepository
 import com.nuvio.app.core.ui.DialogButton
@@ -50,6 +53,9 @@ import nuvio.composeapp.generated.resources.settings_advanced_clear_metadata_cac
 import nuvio.composeapp.generated.resources.settings_advanced_clear_metadata_cache_subtitle
 import nuvio.composeapp.generated.resources.settings_advanced_debug_logs
 import nuvio.composeapp.generated.resources.settings_advanced_debug_logs_description
+import nuvio.composeapp.generated.resources.settings_crash_reports
+import nuvio.composeapp.generated.resources.settings_crash_reports_row_empty
+import nuvio.composeapp.generated.resources.settings_crash_reports_row_summary
 import nuvio.composeapp.generated.resources.settings_advanced_remember_last_profile
 import nuvio.composeapp.generated.resources.settings_advanced_remember_last_profile_description
 import nuvio.composeapp.generated.resources.settings_advanced_section_cache
@@ -77,6 +83,7 @@ internal fun LazyListScope.advancedSettingsContent(
     isTablet: Boolean,
     rememberLastProfileEnabled: Boolean,
     onDebugLogsClick: () -> Unit,
+    onCrashReportsClick: () -> Unit,
 ) {
     item {
         SettingsSection(
@@ -217,6 +224,19 @@ internal fun LazyListScope.advancedSettingsContent(
         }
     }
     item {
+        val crashReports by CrashReporter.reports.collectAsState()
+        LaunchedEffect(Unit) {
+            CrashReporter.refresh()
+        }
+        val crashSubtitle = if (crashReports.isEmpty()) {
+            stringResource(Res.string.settings_crash_reports_row_empty)
+        } else {
+            stringResource(
+                Res.string.settings_crash_reports_row_summary,
+                crashReports.size,
+                crashReports.first().kind,
+            )
+        }
         SettingsSection(
             title = stringResource(Res.string.settings_advanced_section_debugging),
             isTablet = isTablet,
@@ -227,6 +247,13 @@ internal fun LazyListScope.advancedSettingsContent(
                     description = stringResource(Res.string.settings_advanced_debug_logs_description),
                     isTablet = isTablet,
                     onClick = onDebugLogsClick,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.settings_crash_reports),
+                    description = crashSubtitle,
+                    isTablet = isTablet,
+                    onClick = onCrashReportsClick,
                 )
             }
         }

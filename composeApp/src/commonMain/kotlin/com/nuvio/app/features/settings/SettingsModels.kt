@@ -172,6 +172,11 @@ internal enum class SettingsPage(
         category = SettingsCategory.System,
         parentPage = Advanced,
     ),
+    CrashReports(
+        titleRes = Res.string.compose_settings_page_crash_reports,
+        category = SettingsCategory.System,
+        parentPage = Advanced,
+    ),
     Notifications(
         titleRes = Res.string.compose_settings_page_notifications,
         category = SettingsCategory.System,
@@ -345,6 +350,7 @@ internal val SettingsPage.icon: ImageVector
         SettingsPage.Profile -> Icons.Default.Person
         SettingsPage.WhatsNew -> Icons.Default.NewReleases
         SettingsPage.DebugLogs -> Icons.Default.BugReport
+        SettingsPage.CrashReports -> Icons.Default.BugReport
         SettingsPage.Downloads -> Icons.Default.Download
         SettingsPage.Omdb -> Icons.Default.Link
         SettingsPage.LiveTv -> Icons.Default.LiveTv
