@@ -193,7 +193,15 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
 
         // FFmpeg goes back to the original addon link on every jump and gets
         // forwarded again. Ask once where the file lives and open that directly.
-        let direct = SeekPreviewLinkResolver.shared.directURL(for: url, headers: headers)
+        // Skip for the local loopback cache proxy (it already caches redirects
+        // and serves hits from disk).
+        let isLoopback: Bool
+        if let parsed = URL(string: url), let host = parsed.host?.lowercased() {
+            isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        } else {
+            isLoopback = false
+        }
+        let direct = isLoopback ? nil : SeekPreviewLinkResolver.shared.directURL(for: url, headers: headers)
         inputURL = direct ?? url
         usingDirectLink = direct != nil
 

@@ -73,6 +73,7 @@ private const val SettleBeforeStartMs = 10_000L
 private const val Workers = MaxSeekPreviewMakers
 private const val Tag = "Player/SeekPreview/Full"
 private const val BufferingReason = "the video is buffering"
+private const val LowBufferReason = "building playback buffer"
 private const val SettlingReason = "letting the video settle first"
 
 /** One log line per picture (timings, size, which worker): Settings > Playback > "Detailed seek-bar logs". */
@@ -100,6 +101,7 @@ internal class SeekPreviewFullSet(
     private val scope: CoroutineScope,
     private val isScrubbing: () -> Boolean,
     private val isBuffering: () -> Boolean,
+    private val isLowBuffer: () -> Boolean = { false },
 ) {
     private val local = url.startsWith("file:") || url.startsWith("/")
     private val urlKey = url.substringBefore('?').substringBefore('#')
@@ -263,7 +265,7 @@ internal class SeekPreviewFullSet(
                 val reason = pauseReason()
                 if (reason != null) {
                     val open = source
-                    if (open != null && reason != BufferingReason && reason != SettlingReason) {
+                    if (open != null && reason != BufferingReason && reason != LowBufferReason && reason != SettlingReason) {
                         closeSource(open)
                         source = null
                     }
@@ -446,6 +448,10 @@ internal class SeekPreviewFullSet(
         if (isBuffering()) {
             if (!settled) smoothSince = null // the 10 s of smooth playback start again after buffering
             return BufferingReason
+        }
+        if (!local && !isScrubbing() && isLowBuffer()) {
+            if (!settled) smoothSince = null
+            return LowBufferReason
         }
         return settleReason() ?: blockedReason()
     }

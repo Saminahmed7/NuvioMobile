@@ -532,7 +532,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             playerSettingsUiState.seekPreviewEnabled &&
                 !isLiveTvPlayback &&
                 activeTorrentInfoHash == null
-        },
+        }?.let(TempPlaybackCache::previewUrlFor),
         headers = activeSourceHeaders,
         // Whole-movie seek-bar pictures live as long as this movie/episode's remembered link.
         contentKey = activeVideoId?.let { videoId ->
@@ -562,6 +562,25 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     }
     LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
         seekPreview?.playbackBuffering = playbackSnapshot.isLoading
+    }
+    var seekPreviewLowBuffer by remember(seekPreview) { mutableStateOf(false) }
+    val seekPreviewBufferAheadBucket by remember(seekPreview) {
+        derivedStateOf {
+            val snapshot = playbackSnapshot
+            if (!snapshot.isPlaying || snapshot.durationMs <= 0L || snapshot.bufferedMs <= 0L) -1L
+            else ((snapshot.bufferedMs - snapshot.positionMs).coerceAtLeast(0L)) / 2_000L
+        }
+    }
+    LaunchedEffect(seekPreview, seekPreviewBufferAheadBucket) {
+        val bucket = seekPreviewBufferAheadBucket
+        if (bucket < 0L) {
+            seekPreviewLowBuffer = false
+        } else {
+            val aheadMs = bucket * 2_000L
+            if (aheadMs < 6_000L) seekPreviewLowBuffer = true
+            else if (aheadMs >= 12_000L) seekPreviewLowBuffer = false
+        }
+        seekPreview?.playbackLowBuffer = seekPreviewLowBuffer
     }
     val userRatingTarget = currentUserRatingTarget()
     val canRate = rememberCanRate(userRatingTarget)

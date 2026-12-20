@@ -104,6 +104,9 @@ internal class SeekPreviewController(
     @Volatile
     var playbackBuffering = false
 
+    @Volatile
+    var playbackLowBuffer = false
+
     /** The whole movie's pictures, made in the background (iPhone). */
     private val fullSet: SeekPreviewFullSet? = if (SeekPreviewDisk.supported) {
         SeekPreviewFullSet(
@@ -113,6 +116,7 @@ internal class SeekPreviewController(
             scope = scope,
             isScrubbing = { scrubbing },
             isBuffering = { playbackBuffering },
+            isLowBuffer = { playbackLowBuffer },
         )
     } else {
         null

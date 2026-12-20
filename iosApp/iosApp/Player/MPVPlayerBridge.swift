@@ -968,7 +968,7 @@ final class MPVPlayerViewController: UIViewController {
         setSetupOption("demuxer-max-back-bytes", "\(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBackBytes : Self.demuxerMaxBackBytes)")
         setSetupOption("demuxer-readahead-secs", "30")
         setSetupOption("cache", "yes")
-        setSetupOption("network-timeout", "5")
+        setSetupOption("network-timeout", "15")
         if Self.isMemoryConstrained {
             setSetupOption("linear-downscaling", "no")
             setSetupOption("correct-downscaling", "no")
@@ -1339,9 +1339,18 @@ final class MPVPlayerViewController: UIViewController {
         invalidateMediaInfoCache()
         isFileLoaded = false
 
-        if request.startPositionMsSeconds > 0, pendingResumePosition == nil {
-            pendingResumePosition = request.startPositionMsSeconds
-            print("[MPV] Queued initial resume position \(request.startPositionMsSeconds)s")
+        let pending = pendingResumePosition.flatMap { $0 > 0.5 ? $0 : nil }
+        let effectiveStart = pending ?? (request.startPositionMsSeconds > 0.5 ? request.startPositionMsSeconds : nil)
+        if let startPos = effectiveStart {
+            // Pass start directly to mpv so resumed playback jumps straight to
+            // the target offset instead of buffering/decoding from 0:00 first
+            // and issuing a second seek after FILE_LOADED.
+            pendingResumePosition = nil
+            setStringProperty("start", String(format: "%.3f", startPos))
+            print("[MPV] Starting load directly at resume position \(startPos)s")
+        } else {
+            pendingResumePosition = nil
+            setStringProperty("start", "none")
         }
         applyDemuxerCacheProfile(for: request.urlString)
         let loadAudioFlag = request.audioUrl == nil ? "none" : "yes"
@@ -3004,15 +3013,18 @@ final class MPVPlayerViewController: UIViewController {
                         let subtitles = self.startupSubtitles
                         self.startupSubtitles = []
                         subtitles.forEach { self.addSubtitle($0, mode: "auto") }
+                        // Clear one-shot start offset so later loadfile calls (e.g. next episode) start at 0.
+                        self.setStringProperty("start", "none")
                         if let resumePos = self.pendingResumePosition {
                             self.pendingResumePosition = nil
                             if resumePos > 0.5 {
                                 print("[MPV] File loaded -> seeking immediately to resume position \(resumePos)s")
                                 self.command("seek", args: [String(format: "%.3f", resumePos), "absolute"])
                             }
-                            if self.wasPlayingBeforeBackground {
-                                self.playPlayback()
-                            }
+                        }
+                        if self.wasPlayingBeforeBackground {
+                            self.wasPlayingBeforeBackground = false
+                            self.playPlayback()
                         }
                         if let url = self.pendingSubtitleUrl {
                             self.pendingSubtitleUrl = nil
@@ -3072,6 +3084,7 @@ final class MPVPlayerViewController: UIViewController {
                             }
 
                             if reason == MPV_END_FILE_REASON_ERROR {
+                                self.setStringProperty("start", "none")
                                 let errorText = String(cString: mpv_error_string(errorCode))
                                 self.cancelPendingDeviceLossResume()
                                 self.setPlaybackError("[mpv] \(errorText)")

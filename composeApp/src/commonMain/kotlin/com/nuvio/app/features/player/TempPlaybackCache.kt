@@ -123,6 +123,20 @@ object TempPlaybackCache {
     fun isProxied(launchId: Long): Boolean = synchronized(stateLock) { proxied.contains(launchId) }
 
     /**
+     * Maps a loopback cache proxy playback URL (`.../s/<key>/file`) to the
+     * isolated read-only preview route (`.../s/<key>/preview`). Preview reads
+     * hit cached chunks from disk and pass misses straight through upstream
+     * without writing chunks, polluting the grey cache bar, or moving the
+     * forward downloader. Non-proxy URLs are returned unchanged.
+     */
+    fun previewUrlFor(playUrl: String): String =
+        if (playUrl.startsWith("http://127.0.0.1:") && playUrl.contains("/s/") && playUrl.endsWith("/file")) {
+            playUrl.removeSuffix("/file") + "/preview"
+        } else {
+            playUrl
+        }
+
+    /**
      * Returns the URL the player should load. On platforms with a cache
      * proxy this starts a session and returns a localhost URL, so the
      * player reads from the on-disk cache; everywhere else (or when the
