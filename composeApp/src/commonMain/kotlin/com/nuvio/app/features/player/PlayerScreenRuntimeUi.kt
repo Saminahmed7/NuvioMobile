@@ -567,8 +567,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     val seekPreviewBufferAheadBucket by remember(seekPreview) {
         derivedStateOf {
             val snapshot = playbackSnapshot
-            if (!snapshot.isPlaying || snapshot.durationMs <= 0L || snapshot.bufferedMs <= 0L) -1L
-            else ((snapshot.bufferedMs - snapshot.positionMs).coerceAtLeast(0L)) / 2_000L
+            if (!snapshot.isPlaying || snapshot.durationMs <= 0L || snapshot.bufferedPositionMs <= 0L) -1L
+            else ((snapshot.bufferedPositionMs - snapshot.positionMs).coerceAtLeast(0L)) / 2_000L
         }
     }
     LaunchedEffect(seekPreview, seekPreviewBufferAheadBucket) {
