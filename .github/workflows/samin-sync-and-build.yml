@@ -46,18 +46,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync-build-publish:
-    name: Sync upstream, build Samin IPA, update source
-    runs-on: xcode-27
-    timeout-minutes: 180
+  sync-and-check:
+    name: Sync upstream feeds, merge enhanced, check build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      IOS_CONFIGURATION: Release
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       BRANCH: samin-temp-cache
 
     steps:
@@ -82,9 +78,11 @@ jobs:
           fi
 
       - name: Merge upstream enhanced
+        id: merge
         run: |
           UPSTREAM_SHA="$(git rev-parse upstream/enhanced)"
           echo "UPSTREAM_SHA=${UPSTREAM_SHA}" >> "${GITHUB_ENV}"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "${GITHUB_OUTPUT}"
           if git merge-base --is-ancestor "${UPSTREAM_SHA}" HEAD; then
             echo "Already up to date with upstream ${UPSTREAM_SHA}."
           else
@@ -113,7 +111,7 @@ jobs:
           fi
 
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "Manual dispatch — build needed (skip_build handled by later step conditions)."
+            echo "Manual dispatch — build needed (skip_build handled by job condition)."
             echo "needed=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -172,19 +170,41 @@ jobs:
             echo "needed=false" >> "${GITHUB_OUTPUT}"
           fi
 
+  sync-build-publish:
+    name: Build Samin IPA and update source
+    needs: sync-and-check
+    if: ${{ !inputs.skip_build && needs.sync-and-check.outputs.needed == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      IOS_CONFIGURATION: Release
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      BRANCH: samin-temp-cache
+      UPSTREAM_SHA: ${{ needs.sync-and-check.outputs.upstream_sha }}
+
+    steps:
+      - name: Check out Samin branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          persist-credentials: true
+
       - name: Set up Java
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
       - name: Set up Gradle
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         uses: gradle/actions/setup-gradle@v6
 
       - name: Cache Kotlin Native
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         uses: actions/cache@v5
         with:
           path: ~/.konan
@@ -193,7 +213,6 @@ jobs:
             konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore Xcode DerivedData & SwiftPM
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         id: xcode-derived
         uses: actions/cache/restore@v5
         with:
@@ -209,7 +228,6 @@ jobs:
       # and task history keyed on exactly those. A Swift-only change restores an
       # exact match, Gradle marks the link UP-TO-DATE, and it is skipped.
       - name: Restore Kotlin build outputs
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         id: kotlin-outputs
         uses: actions/cache/restore@v5
         with:
@@ -221,7 +239,6 @@ jobs:
             kotlin-outputs-${{ runner.os }}-
 
       - name: Verify Apple toolchain
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -238,7 +255,6 @@ jobs:
           fi
 
       - name: Bump custom build number (ephemeral, not committed)
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -283,7 +299,6 @@ jobs:
           echo "Building Nuvio Samin ${SAMIN_VERSION} (${SAMIN_BUILD}) from upstream ${UPSTREAM_SHA}."
 
       - name: Constrain Gradle memory for the hosted runner
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
           mkdir -p "${gradle_user_home}"
@@ -299,11 +314,9 @@ jobs:
           cat "${gradle_user_home}/gradle.properties"
 
       - name: Prepare iOS dependencies
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: ./scripts/prepare-ios-dependencies.sh
 
       - name: Fast pre-flight verification
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           echo "--> Validating Swift syntax..."
           xcrun --sdk iphoneos swiftc -parse iosApp/iosApp/CrashReporterNative.swift
@@ -314,7 +327,6 @@ jobs:
           ./gradlew :composeApp:compileKotlinIosArm64 --parallel
 
       - name: Build unsigned Samin IPA
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           (
             while sleep 60; do
@@ -332,7 +344,7 @@ jobs:
       # Saved even when the Xcode step fails (e.g. a Swift error), so the next
       # run doesn't redo the finished Kotlin link. Skipped on cancellation.
       - name: Save Kotlin build outputs
-        if: ${{ !cancelled() && !inputs.skip_build && steps.check.outputs.needed == 'true' && steps.kotlin-outputs.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.kotlin-outputs.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -341,7 +353,7 @@ jobs:
           key: ${{ steps.kotlin-outputs.outputs.cache-primary-key }}
 
       - name: Save Xcode DerivedData & SwiftPM
-        if: ${{ !cancelled() && !inputs.skip_build && steps.check.outputs.needed == 'true' && steps.xcode-derived.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.xcode-derived.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -350,7 +362,6 @@ jobs:
           key: ${{ steps.xcode-derived.outputs.cache-primary-key }}
 
       - name: Publish release and update store-samin.json
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -413,13 +424,14 @@ jobs:
             --release-version "${MARKETING_VERSION}" \
             --release-date "${DATE_NOW}" \
             --download-url "${DOWNLOAD_URL}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -- iosApp/Configuration/Version.xcconfig
           git add store-samin.json
           git commit -m "chore(samin): publish ${MARKETING_VERSION} (${SAMIN_BUILD}) [skip ci]" || exit 0
           git push origin "HEAD:${BRANCH}"
 
       - name: Summarize
-        if: ${{ !inputs.skip_build && steps.check.outputs.needed == 'true' }}
         run: |
           echo "## Nuvio Samin" >> "${GITHUB_STEP_SUMMARY}"
           echo >> "${GITHUB_STEP_SUMMARY}"
