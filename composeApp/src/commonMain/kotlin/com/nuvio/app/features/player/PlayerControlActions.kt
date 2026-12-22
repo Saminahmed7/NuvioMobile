@@ -3,7 +3,7 @@ package com.nuvio.app.features.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.text.font.FontWeight
 import com.nuvio.app.features.p2p.formatP2pSpeed
 import androidx.compose.foundation.horizontalScroll
@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -185,6 +186,7 @@ internal fun PlayerControlActions(
     metrics: PlayerLayoutMetrics,
     resizeMode: PlayerResizeMode,
     onSubtitleClick: () -> Unit,
+    onSubtitleLongClick: (() -> Unit)? = null,
     onAudioClick: () -> Unit,
     onSourcesClick: (() -> Unit)?,
     onEpisodesClick: (() -> Unit)?,
@@ -234,6 +236,7 @@ internal fun PlayerControlActions(
         this[PlayerToolbarButton.SUBTITLES] = PlayerControlAction(
             stringResource(Res.string.compose_player_subtitles), onSubtitleClick,
             painter = appIconPainter(AppIconResource.PlayerSubtitles),
+            onLongClick = onSubtitleLongClick,
         )
         onChaptersClick?.let {
             this[PlayerToolbarButton.CHAPTERS] = PlayerControlAction(
@@ -359,6 +362,12 @@ internal fun PlayerControlActions(
                                     painter = action.painter,
                                     iconSize = action.iconSize,
                                     tint = action.tint,
+                                    onLongClick = action.onLongClick?.let { longClick ->
+                                        {
+                                            onInteraction()
+                                            longClick()
+                                        }
+                                    },
                                 )
                                 action.popup?.invoke()
                             }
@@ -429,13 +438,41 @@ private fun PlayerAction(
     painter: Painter? = null,
     iconSize: Dp = 24.dp,
     tint: Color = Color.White,
+    onLongClick: (() -> Unit)? = null,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        if (painter != null) {
-            Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
-        } else if (icon != null) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
+    if (onLongClick != null) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerActionIcon(description, icon, painter, iconSize, tint)
         }
+        return
+    }
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        PlayerActionIcon(description, icon, painter, iconSize, tint)
+    }
+}
+
+@Composable
+private fun PlayerActionIcon(
+    description: String,
+    icon: ImageVector?,
+    painter: Painter?,
+    iconSize: Dp,
+    tint: Color,
+) {
+    if (painter != null) {
+        Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
+    } else if (icon != null) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -459,6 +496,7 @@ internal fun playerControlActions(
     onOpenInExternalPlayer: (() -> Unit)?,
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
+    onSubtitleLongClick: (() -> Unit)? = null,
 ): List<PlayerControlAction> =
     listOfNotNull(
         onNextEpisodeClick?.let {
@@ -470,6 +508,7 @@ internal fun playerControlActions(
         PlayerControlAction(
             stringResource(Res.string.compose_player_subtitles), onSubtitleClick,
             painter = appIconPainter(AppIconResource.PlayerSubtitles),
+            onLongClick = onSubtitleLongClick,
         ),
         PlayerControlAction(
             stringResource(Res.string.compose_player_audio), onAudioClick,
@@ -533,6 +572,7 @@ internal data class PlayerControlAction(
     val iconSize: Dp = 24.dp,
     val popup: (@Composable () -> Unit)? = null,
     val tint: Color = Color.White,
+    val onLongClick: (() -> Unit)? = null,
 )
 
 @Composable
