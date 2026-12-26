@@ -917,7 +917,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     }
                     finishTimelineScrub(targetMs)
                     playerController?.seekTo(targetMs)
-                    scheduleProgressSyncAfterSeek()
+                    scheduleProgressSyncAfterSeek(targetMs)
                     publishPartyPlayback(positionMs = targetMs)
                 }
             },
@@ -1035,7 +1035,7 @@ private fun BoxScope.RenderPlaybackOverlays(
                     )
                     pendingSeekPositionMs = seekMs
                     playerController?.seekTo(seekMs)
-                    scheduleProgressSyncAfterSeek()
+                    scheduleProgressSyncAfterSeek(seekMs)
                     publishPartyPlayback(positionMs = seekMs)
                     skipIntervalDismissed = true
                 }
