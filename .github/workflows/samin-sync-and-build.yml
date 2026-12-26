@@ -41,9 +41,9 @@ permissions:
 
 concurrency:
   group: samin-sync-and-build
-  # A newer trigger supersedes a stale in-flight build instead of queueing
-  # behind it (a queued run used to wait 30+ min for the old one to finish).
-  cancel-in-progress: true
+  # Only a new push supersedes an in-flight build; scheduled runs and
+  # runner-shortage retries never abort an active ~2-hour IPA build.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   sync-and-check:
@@ -87,7 +87,17 @@ jobs:
             echo "Already up to date with upstream ${UPSTREAM_SHA}."
           else
             git merge --no-edit upstream/enhanced || {
-              echo "::error::Upstream merge has conflicts. Resolve them locally on branch ${BRANCH}."
+              CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+              {
+                echo "## Upstream merge conflict"
+                echo
+                echo "store-samin.json was still synced with upstream releases before the merge stopped."
+                echo
+                echo "Conflicted files (\`origin/${BRANCH}\` vs \`upstream/enhanced@${UPSTREAM_SHA}\`):"
+                echo "${CONFLICTS}" | sed 's/^/- `/' | sed 's/$/`/'
+              } >> "${GITHUB_STEP_SUMMARY}"
+              echo "::error::Upstream merge has conflicts (${CONFLICTS}). Resolve them locally on branch ${BRANCH}."
+              git merge --abort || true
               exit 1
             }
             git push origin "HEAD:${BRANCH}"
@@ -387,10 +397,12 @@ jobs:
             IPA_PATH="samin-ipa/${IPA_NAME}"
           else
             DATE_NOW="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            UPSTREAM_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | head -n 1)"
             NOTES_FILE="${RUNNER_TEMP}/samin-notes.md"
             {
               echo "Nuvio Samin ${MARKETING_VERSION} (${SAMIN_BUILD})"
               echo
+              echo "Upstream version: ${UPSTREAM_VERSION:-unknown}"
               echo "Enhanced upstream: luqmanfadlli/NuvioMobile-Enhanced@${UPSTREAM_SHA}"
               echo
               echo "Samin changes on top of Enhanced:"
@@ -433,8 +445,10 @@ jobs:
 
       - name: Summarize
         run: |
+          UPSTREAM_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | head -n 1)"
           echo "## Nuvio Samin" >> "${GITHUB_STEP_SUMMARY}"
           echo >> "${GITHUB_STEP_SUMMARY}"
+          echo "- Upstream version: ${UPSTREAM_VERSION:-unknown}" >> "${GITHUB_STEP_SUMMARY}"
           echo "- Upstream: ${UPSTREAM_SHA}" >> "${GITHUB_STEP_SUMMARY}"
           echo "- Version: ${MARKETING_VERSION} (${SAMIN_BUILD})" >> "${GITHUB_STEP_SUMMARY}"
           echo "- Source URL: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/samin-temp-cache/store-samin.json" >> "${GITHUB_STEP_SUMMARY}"

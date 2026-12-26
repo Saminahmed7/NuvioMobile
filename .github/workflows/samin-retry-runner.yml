@@ -1,0 +1,62 @@
+name: Retry Samin build on runner shortage
+
+# Automatically retries "Build Samin IPA and update source" ONLY when GitHub
+# fails to assign a hosted xcode-27 runner (conclusion=cancelled, runner_id=0).
+# Never retries merge conflicts or real Swift/Kotlin build failures, and caps
+# total attempts at 4 per run.
+
+on:
+  workflow_run:
+    workflows: ["Nuvio Samin sync and build"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: samin-retry-runner
+  cancel-in-progress: false
+
+jobs:
+  retry-if-runner-unavailable:
+    name: Retry failed xcode-27 runner acquisition
+    if: ${{ github.event.workflow_run.head_branch == 'samin-temp-cache' && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Check failure cause and rerun if runner_id was 0
+        run: |
+          LATEST_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/samin-sync-and-build.yml/runs?branch=samin-temp-cache&per_page=1" --jq '.workflow_runs[0].id')"
+          if [[ "${RUN_ID}" != "${LATEST_ID}" ]]; then
+            echo "Run ${RUN_ID} is superseded by ${LATEST_ID}; skipping retry." | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          RUNNER_TIMEOUT_COUNT="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[] | select(.name == "Build Samin IPA and update source" and .conclusion == "cancelled" and (.runner_id == 0 or .runner_id == null))] | length')"
+          if [[ "${RUNNER_TIMEOUT_COUNT}" -eq 0 ]]; then
+            echo "Run ${RUN_ID} attempt ${RUN_ATTEMPT} did not fail on xcode-27 runner acquisition; skipping retry." | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          case "${RUN_ATTEMPT}" in
+            1) DELAY=60 ;;
+            2) DELAY=180 ;;
+            *) DELAY=300 ;;
+          esac
+          echo "Hosted xcode-27 runner unavailable on run ${RUN_ID} (attempt ${RUN_ATTEMPT}); retrying failed job in ${DELAY}s." | tee -a "${GITHUB_STEP_SUMMARY}"
+          sleep "${DELAY}"
+
+          LATEST_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/samin-sync-and-build.yml/runs?branch=samin-temp-cache&per_page=1" --jq '.workflow_runs[0].id')"
+          if [[ "${RUN_ID}" != "${LATEST_ID}" ]]; then
+            echo "Run ${RUN_ID} was superseded by ${LATEST_ID} during backoff; skipping retry." | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          gh run rerun "${RUN_ID}" --failed --repo "${GITHUB_REPOSITORY}"
+          echo "Triggered retry of failed jobs for run ${RUN_ID}." >> "${GITHUB_STEP_SUMMARY}"
