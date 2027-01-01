@@ -29,7 +29,14 @@ def ver_key(v_dict):
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-samin(\d+))?$", v_str)
     if m:
         major, minor, patch, samin_rev = m.groups()
-        return (int(major), int(minor), int(patch), int(samin_rev or 0))
+        # Stable releases rank above pre-releases; -saminN ranks above matching stable.
+        if samin_rev is not None:
+            return (int(major), int(minor), int(patch), 2, int(samin_rev))
+        return (int(major), int(minor), int(patch), 1, 0)
+    m_pre = re.match(r"^(\d+)\.(\d+)\.(\d+)-[A-Za-z]+\.?(\d*)$", v_str)
+    if m_pre:
+        major, minor, patch, pre_num = m_pre.groups()
+        return (int(major), int(minor), int(patch), 0, int(pre_num or 0))
     parts = [int(p) if p.isdigit() else 0 for p in re.split(r"[\.\-]", v_str)]
     return tuple(parts)
 
