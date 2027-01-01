@@ -82,6 +82,7 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -474,6 +475,7 @@ private fun ExoPlayerSurface(
                 DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or liveTsExtractorFlags(liveStream),
             )
             .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
+            .let(::MislabeledDolbyVisionExtractorsFactory)
             .let { factory -> // AutoSync hook: no observation while disabled.
                 AutoSyncPreferencesRepository.ensureLoaded()
                 if (AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) {
@@ -782,6 +784,7 @@ private fun ExoPlayerSurface(
                     upscaleEnabled = animeUpscaleEnabled,
                     lineSharpenEnabled = animeLineSharpenEnabled,
                     sharpenMode = liveAnimeSettings.androidAnimeSharpenMode,
+                    animeMode = liveAnimeSettings.androidAnimeMode,
                 )
             }
         } else {
@@ -806,6 +809,7 @@ private fun ExoPlayerSurface(
                         upscaleEnabled = animeUpscaleEnabled,
                         lineSharpenEnabled = animeLineSharpenEnabled,
                         sharpenMode = liveAnimeSettings.androidAnimeSharpenMode,
+                        animeMode = liveAnimeSettings.androidAnimeMode,
                     )
                 }
         }
@@ -965,7 +969,10 @@ private fun ExoPlayerSurface(
 
     val pendingSubtitleTrackIndex = remember { mutableListOf<Int>() }
     val pendingAudioTrackSelection = remember { mutableListOf<TrackSelectionSnapshot>() }
+    // Ids of the audio tracks that were last known, which are still listed while the media loads.
+    val listedAudioTrackIds = remember { mutableListOf<String?>() }
     var subtitleSelectionJob by remember { mutableStateOf<Job?>(null) }
+    var addonSubtitleToReattach by remember { mutableStateOf<Pair<String, List<CuesWithTiming>>?>(null) }
     val isInPip = rememberIsInPictureInPicture()
     // Player size outside PiP, so PiP subtitles keep the full-screen size relative to the video.
     var playerSizeOutsidePip by remember { mutableStateOf(IntSize.Zero) }
@@ -1009,6 +1016,20 @@ private fun ExoPlayerSurface(
         Log.d(TAG, "$reason: preserving audio track index=${selection.index} id=${selection.id}")
     }
 
+    fun preserveSubtitleSelectionForNewPlayer() {
+        addonSubtitleToReattach =
+            (sidecarController.activeSidecarSubtitleKey ?: sidecarController.activeLibassExternalSubtitleKey)
+                ?.let { it to sidecarController.sidecarTimedCues }
+        if (exoPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT }) return
+        val selectedIndex = if (C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes) {
+            -1
+        } else {
+            exoPlayer.captureSelectedTrack(C.TRACK_TYPE_TEXT)?.index ?: -1
+        }
+        pendingSubtitleTrackIndex.clear()
+        pendingSubtitleTrackIndex.add(selectedIndex)
+    }
+
     LaunchedEffect(exoPlayer, animeEnhancementStatus, discSnapshotVersion) {
         dispatchExoPlayerSnapshot()
     }
@@ -1040,11 +1061,12 @@ private fun ExoPlayerSurface(
         liveSettings.androidAnimeUpscaleEnabled,
         liveSettings.androidAnimeLineSharpenEnabled,
         liveSettings.androidAnimeSharpenMode,
+        liveSettings.androidAnimeMode,
     ) {
         val upscale = animeContent && liveSettings.androidAnimeUpscaleEnabled
         val sharpen = animeContent && liveSettings.androidAnimeLineSharpenEnabled
         if (playerSettings.tunnelingEnabled) return@LaunchedEffect
-        if (exoVideoEffects.matches(upscale, sharpen, liveSettings.androidAnimeSharpenMode)) return@LaunchedEffect
+        if (exoVideoEffects.matches(upscale, sharpen, liveSettings.androidAnimeSharpenMode, liveSettings.androidAnimeMode)) return@LaunchedEffect
         if (!exoVideoEffects.pipelineConfigured && !upscale && !sharpen) {
             exoVideoEffects.update(
                 pipelineConfigured = false,
@@ -1052,17 +1074,14 @@ private fun ExoPlayerSurface(
                 upscaleEnabled = false,
                 lineSharpenEnabled = false,
                 sharpenMode = liveSettings.androidAnimeSharpenMode,
+                animeMode = liveSettings.androidAnimeMode,
             )
             return@LaunchedEffect
         }
         delay(ANIME_EFFECTS_REBUILD_DEBOUNCE_MS)
         InAppLogger.info("ExoPlayer/Android", "anime effects changed, rebuilding player upscale=$upscale lineSharpen=$sharpen")
         preserveAudioSelectionForReload("animeEffectsRebuild")
-        val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
-        if (selectedSubtitle >= 0) {
-            pendingSubtitleTrackIndex.clear()
-            pendingSubtitleTrackIndex.add(selectedSubtitle)
-        }
+        preserveSubtitleSelectionForNewPlayer()
         if (useLibass && (upscale || sharpen) && !videoEffectsNeeded &&
             exoPlayer.currentTracks.hasSelectedAssWithoutDolbyVision()
         ) {
@@ -1095,6 +1114,7 @@ private fun ExoPlayerSurface(
                 )
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                preserveSubtitleSelectionForNewPlayer()
                 latestOnError.value(null)
                 return
             }
@@ -1230,6 +1250,8 @@ private fun ExoPlayerSurface(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                // The start position is for the next player.
+                if (isBeingReplaced) return
                 val stateName = when (playbackState) {
                     Player.STATE_IDLE -> "IDLE"
                     Player.STATE_BUFFERING -> "BUFFERING"
@@ -1364,12 +1386,24 @@ private fun ExoPlayerSurface(
                 if (!tracks.isEmpty) UsenetPlayback.markStartup(sourceUrl, "tracks_known")
                 exoPlayer.logCurrentTracks("onTracksChanged")
                 exoPlayer.logSelectedPlaybackDetails("onTracksChanged")
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroups.isNotEmpty()) {
+                    listedAudioTrackIds.clear()
+                    audioGroups.mapTo(listedAudioTrackIds) { it.mediaTrackGroup.getFormat(0).id }
+                }
                 pendingAudioTrackSelection.firstOrNull()?.let { selection ->
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
                         pendingAudioTrackSelection.clear()
                         val restored = exoPlayer.restoreTrackSelection(selection)
                         Log.d(TAG, "onTracksChanged: restored pending audio selection=$restored")
                     }
+                }
+                if (
+                    sidecarController.isSidecarActive() ||
+                    sidecarController.activeLibassExternalSubtitleKey != null
+                ) {
+                    // An add-on subtitle attached in the meantime replaces it.
+                    pendingSubtitleTrackIndex.clear()
                 }
                 if (pendingSubtitleTrackIndex.isNotEmpty() && tracks.groups.isNotEmpty()) {
                     val idx = pendingSubtitleTrackIndex.removeAt(0)
@@ -1714,6 +1748,14 @@ private fun ExoPlayerSurface(
 
                 override fun selectAudioTrack(index: Int) {
                     InAppLogger.info("ExoPlayer/Android", "select audio track index=$index")
+                    if (exoPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) {
+                        // The media is still loading: select it once its tracks are known.
+                        pendingAudioTrackSelection.clear()
+                        val uniqueId = listedAudioTrackIds.getOrNull(index)
+                            ?.takeIf { id -> listedAudioTrackIds.count { it == id } == 1 }
+                        pendingAudioTrackSelection.add(TrackSelectionSnapshot(C.TRACK_TYPE_AUDIO, index, uniqueId))
+                        return
+                    }
                     exoPlayer.selectTrackByIndex(C.TRACK_TYPE_AUDIO, index)
                 }
 
@@ -1730,6 +1772,11 @@ private fun ExoPlayerSurface(
                 override fun selectSubtitleTrack(index: Int) {
                     InAppLogger.info("ExoPlayer/Android", "select subtitle track index=$index")
                     Log.d(TAG, "selectSubtitleTrack: index=$index")
+                    if (exoPlayer.currentTracks.isEmpty || pendingSubtitleTrackIndex.isNotEmpty()) {
+                        // The media is still loading: select it once its tracks are known.
+                        pendingSubtitleTrackIndex.clear()
+                        pendingSubtitleTrackIndex.add(index)
+                    }
                     builtInRtlSession.reset()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
@@ -1753,6 +1800,7 @@ private fun ExoPlayerSurface(
                 override fun setSubtitleUri(url: String) {
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
                     InAppLogger.info("ExoPlayer/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
+                    pendingSubtitleTrackIndex.clear()
                     builtInRtlSession.reset()
                     subtitleSelectionJob?.cancel()
                     if (aiostreamsAss != null && PlayerSubtitleUtils.mimeTypeFromUrl(url) == MimeTypes.TEXT_SSA) {
@@ -1840,6 +1888,8 @@ private fun ExoPlayerSurface(
                             .buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            // The role only counts without a preferred language, which this track can't match.
+                            .setPreferredTextLanguage(null)
                             .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE)
                             .build()
                         Log.d(TAG, "setSubtitleUri: track params set before prepare, textDisabled=${exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
@@ -1979,6 +2029,19 @@ private fun ExoPlayerSurface(
                 override fun setNightMode(mode: NightMode) {
                     nightMode.set(mode)
                 }
+            }.also { controller ->
+                addonSubtitleToReattach?.let { (url, cues) ->
+                    // Loaded cues may have been synced, so they are kept instead of loaded again.
+                    if (sidecarController.startPreparedSidecarSubtitle(url, cues)) {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                    } else {
+                        controller.setSubtitleUri(url)
+                    }
+                }
+                addonSubtitleToReattach = null
             }),
         )
     }
@@ -2406,6 +2469,7 @@ private fun LibmpvPlayerSurface(
         liveAnimeSettings.androidAnimeUpscaleEnabled,
         liveAnimeSettings.androidAnimeLineSharpenEnabled,
         liveAnimeSettings.androidAnimeSharpenMode,
+        liveAnimeSettings.androidAnimeMode,
     ) {
         val view = playerViewRef ?: return@LaunchedEffect
         val paths = AnimeShaders.mpvShaderPaths(
@@ -4077,12 +4141,14 @@ private data class AnimeToggles(
     val androidAnimeUpscaleEnabled: Boolean,
     val androidAnimeLineSharpenEnabled: Boolean,
     val androidAnimeSharpenMode: Int,
+    val androidAnimeMode: Int,
 )
 
 private fun PlayerSettingsUiState.animeToggles() = AnimeToggles(
     androidAnimeUpscaleEnabled = androidAnimeUpscaleEnabled,
     androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
     androidAnimeSharpenMode = androidAnimeSharpenMode,
+    androidAnimeMode = androidAnimeMode,
 )
 
 @Composable
@@ -4110,6 +4176,8 @@ private class ExoVideoEffectsHolder {
     private var lineSharpenEnabled = false
     @Volatile
     private var sharpenMode = -1
+    @Volatile
+    private var animeMode = -1
 
     fun update(
         pipelineConfigured: Boolean,
@@ -4117,18 +4185,21 @@ private class ExoVideoEffectsHolder {
         upscaleEnabled: Boolean,
         lineSharpenEnabled: Boolean,
         sharpenMode: Int,
+        animeMode: Int,
     ) {
         this.pipelineConfigured = pipelineConfigured
         this.animeBuilt = animeBuilt
         this.upscaleEnabled = upscaleEnabled
         this.lineSharpenEnabled = lineSharpenEnabled
         this.sharpenMode = sharpenMode
+        this.animeMode = animeMode
     }
 
-    fun matches(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean, sharpenMode: Int): Boolean =
+    fun matches(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean, sharpenMode: Int, animeMode: Int): Boolean =
         this.upscaleEnabled == upscaleEnabled &&
             this.lineSharpenEnabled == lineSharpenEnabled &&
-            this.sharpenMode == sharpenMode
+            this.sharpenMode == sharpenMode &&
+            this.animeMode == animeMode
 
     fun libassRenderMode(configuredMode: String): String =
         if (animeBuilt) "VIDEO_EFFECT" else configuredMode
@@ -4148,19 +4219,6 @@ private fun androidx.media3.common.Tracks.hasSelectedAssWithoutDolbyVision(): Bo
             }
     }
     return hasSelectedAss && !hasDvVideo
-}
-
-private fun androidx.media3.common.Tracks.selectedTextTrackOrdinal(): Int {
-    var ordinal = 0
-    var selected = -1
-    for (group in groups) {
-        if (group.type != C.TRACK_TYPE_TEXT) continue
-        for (i in 0 until group.length) {
-            if (group.isTrackSelected(i)) selected = ordinal
-            ordinal++
-        }
-    }
-    return selected
 }
 
 private fun ExoPlayer.snapshot(
@@ -4375,12 +4433,12 @@ private data class TrackSelectionSnapshot(
     val trackType: Int,
     val index: Int,
     val id: String?,
-    val language: String?,
-    val label: String?,
-    val sampleMimeType: String?,
-    val codecs: String?,
-    val channelCount: Int,
-    val roleFlags: Int,
+    val language: String? = null,
+    val label: String? = null,
+    val sampleMimeType: String? = null,
+    val codecs: String? = null,
+    val channelCount: Int = Format.NO_VALUE,
+    val roleFlags: Int = 0,
 )
 
 private fun ExoPlayer.captureSelectedTrack(trackType: Int): TrackSelectionSnapshot? {
@@ -4411,17 +4469,21 @@ private fun ExoPlayer.captureSelectedTrack(trackType: Int): TrackSelectionSnapsh
 }
 
 private fun ExoPlayer.restoreTrackSelection(selection: TrackSelectionSnapshot): Boolean {
+    // Several tracks can match, so the one at the same position goes first.
+    fun selectMatch(description: String, matches: (Format) -> Boolean): Boolean =
+        selectTrackByPredicate(selection.trackType, "index=${selection.index} $description") { idx, format ->
+            idx == selection.index && matches(format)
+        } || selectTrackByPredicate(selection.trackType, description) { _, format -> matches(format) }
+
     selection.id?.takeIf { it.isNotBlank() }?.let { id ->
-        val restored = selectTrackByPredicate(selection.trackType, "id=$id") { _, format ->
-            format.id == id
-        }
+        val restored = selectMatch("id=$id") { format -> format.id == id }
         if (restored) {
             return true
         }
     }
 
     selection.label?.takeIf { it.isNotBlank() }?.let { label ->
-        val restored = selectTrackByPredicate(selection.trackType, "label=$label") { _, format ->
+        val restored = selectMatch("label=$label") { format ->
             format.label.equals(label, ignoreCase = true) &&
                 (selection.language.isNullOrBlank() ||
                     format.language.equals(selection.language, ignoreCase = true))

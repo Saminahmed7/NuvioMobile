@@ -2,6 +2,8 @@ package com.nuvio.app.features.player
 
 enum class PlayerToolbarButton(val storageId: String) {
     NEXT_EPISODE("next_episode"),
+    LIVE_CHANNELS("live_channels"),
+    MATCH_DETAILS("match_details"),
     SPEED("speed"),
     RESIZE("resize"),
     SUBTITLES("subtitles"),
@@ -15,6 +17,7 @@ enum class PlayerToolbarButton(val storageId: String) {
     PLAYBACK_INFO("playback_info"),
     SWITCH_ENGINE("switch_engine"),
     VIDEO_SETTINGS("video_settings"),
+    SLEEP_TIMER("sleep_timer"),
     SUBMIT_INTRO("submit_intro"),
     ;
 
@@ -108,6 +111,8 @@ data class PlayerToolbarLayout(
         val Default = PlayerToolbarLayout(
             listOf(
                 PlayerToolbarButton.NEXT_EPISODE,
+                PlayerToolbarButton.LIVE_CHANNELS,
+                PlayerToolbarButton.MATCH_DETAILS,
                 PlayerToolbarButton.SPEED,
                 PlayerToolbarButton.RESIZE,
                 PlayerToolbarButton.SUBTITLES,
@@ -115,6 +120,7 @@ data class PlayerToolbarLayout(
             ).map { PlayerToolbarEntry(it, PlayerToolbarPlacement.BAR) } +
                 listOf(
                     PlayerToolbarButton.AUDIO,
+                    PlayerToolbarButton.SLEEP_TIMER,
                     PlayerToolbarButton.QUALITY,
                     PlayerToolbarButton.SOURCES,
                     PlayerToolbarButton.EPISODES,

@@ -30,6 +30,14 @@ class PlayerScreenRuntimeStateTest {
     }
 
     @Test
+    fun onDemandFromTheLiveTvProviderIsToldApartFromChannelsAndAddonMovies() {
+        val args = testPlayerScreenArgs()
+        assertTrue(PlayerScreenRuntime(args.copy(contentType = "vod", parentMetaType = "live")).isLiveTvOnDemandPlayback)
+        assertFalse(PlayerScreenRuntime(args.copy(contentType = "live", parentMetaType = "live")).isLiveTvOnDemandPlayback)
+        assertFalse(PlayerScreenRuntime(args.copy(contentType = "movie", parentMetaType = "movie")).isLiveTvOnDemandPlayback)
+    }
+
+    @Test
     fun subtitleAppearanceUpdatesWithoutAPlaybackSnapshot() {
         val runtime = PlayerScreenRuntime(testPlayerScreenArgs())
         val visibleStyle = derivedStateOf { runtime.subtitleStyle }
@@ -463,44 +471,6 @@ class PlayerScreenRuntimeStateTest {
         assertNull(runtime.activeSubtitleExtras?.videoHash, "Old hash must not carry over")
     }
 
-    private fun testPlayerScreenArgs(subtitleExtras: SubtitleRequestExtras? = null) = PlayerScreenArgs(
-        profileId = 1,
-        title = "Title",
-        sourceUrl = "https://example.com/video.mp4",
-        sourceAudioUrl = null,
-        sourceHeaders = emptyMap(),
-        sourceResponseHeaders = emptyMap(),
-        streamType = null,
-        providerName = "Provider",
-        streamTitle = "Source",
-        streamSubtitle = null,
-        initialBingeGroup = null,
-        pauseDescription = null,
-        onBack = {},
-        onOpenInExternalPlayer = null,
-        onOpenExternalUrl = null,
-        modifier = Modifier,
-        logo = null,
-        poster = null,
-        background = null,
-        seasonNumber = null,
-        episodeNumber = null,
-        episodeTitle = null,
-        episodeThumbnail = null,
-        contentType = "movie",
-        videoId = "tt1234567",
-        parentMetaId = "tt1234567",
-        parentMetaType = "movie",
-        providerAddonId = null,
-        torrentInfoHash = null,
-        torrentFileIdx = null,
-        torrentFilename = null,
-        torrentTrackers = emptyList(),
-        initialPositionMs = 0L,
-        initialProgressFraction = null,
-        subtitleExtras = subtitleExtras,
-    )
-
     private fun testPlayerLaunch() = PlayerLaunch(
         profileId = 1,
         title = "Title",
@@ -513,3 +483,41 @@ class PlayerScreenRuntimeStateTest {
         parentMetaType = "movie",
     )
 }
+
+internal fun testPlayerScreenArgs(subtitleExtras: SubtitleRequestExtras? = null) = PlayerScreenArgs(
+    profileId = 1,
+    title = "Title",
+    sourceUrl = "https://example.com/video.mp4",
+    sourceAudioUrl = null,
+    sourceHeaders = emptyMap(),
+    sourceResponseHeaders = emptyMap(),
+    streamType = null,
+    providerName = "Provider",
+    streamTitle = "Source",
+    streamSubtitle = null,
+    initialBingeGroup = null,
+    pauseDescription = null,
+    onBack = {},
+    onOpenInExternalPlayer = null,
+    onOpenExternalUrl = null,
+    modifier = Modifier,
+    logo = null,
+    poster = null,
+    background = null,
+    seasonNumber = null,
+    episodeNumber = null,
+    episodeTitle = null,
+    episodeThumbnail = null,
+    contentType = "movie",
+    videoId = "tt1234567",
+    parentMetaId = "tt1234567",
+    parentMetaType = "movie",
+    providerAddonId = null,
+    torrentInfoHash = null,
+    torrentFileIdx = null,
+    torrentFilename = null,
+    torrentTrackers = emptyList(),
+    initialPositionMs = 0L,
+    initialProgressFraction = null,
+    subtitleExtras = subtitleExtras,
+)

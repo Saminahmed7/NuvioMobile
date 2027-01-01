@@ -166,6 +166,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         showEpisodesPanel = false
         showChaptersPanel = false
         showDiscTitlesPanel = false
+        showMatchPanel = false
         chapters = emptyList()
         chaptersLoadedForSourceUrl = null
         clearChapterSkipState()
@@ -179,9 +180,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         val startupTimeoutSeconds = playerSettingsUiState.streamAutoPlayFallbackStartupTimeoutSeconds
         delay(startupTimeoutSeconds * 1_000L)
         if (!initialLoadCompleted && errorMessage == null) {
-            tryFallbackToNextSourceAfterError(
-                getString(Res.string.player_error_source_startup_timeout, startupTimeoutSeconds),
-            )
+            val message = getString(Res.string.player_error_source_startup_timeout, startupTimeoutSeconds)
+            if (!tryFallbackToNextSourceAfterError(message)) trySportsFallbackAfterError(message)
         }
     }
 
@@ -533,7 +533,6 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     BindPlayerUiVisibilityEffects()
     BindPlayerMetadataAndSkipEffects()
     BindPartyEffects()
-    BindDiscordRpcEffects()
 
     DisposableEffect(activeSourceUrl) {
         val effectSourceUrl = activeSourceUrl
@@ -614,6 +613,8 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         }
     }
 
+    BindSportsFallbackEffects(isLoading = snapshotSignals.isLoading)
+
     LaunchedEffect(
         folded,
         controlsVisible,
@@ -624,6 +625,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         snapshotSignals.isLoading,
         showParentalGuide,
         showSpeedPanel,
+        showSleepTimerPanel,
         showToolbarCustomizer,
         errorMessage,
     ) {
@@ -635,6 +637,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
             playbackSnapshot.isLoading ||
             showParentalGuide ||
             showSpeedPanel ||
+            showSleepTimerPanel ||
             showToolbarCustomizer ||
             errorMessage != null
         ) {
@@ -1025,6 +1028,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             when {
                 // Only the party host advances episodes, so guests get neither autoplay nor the prompt.
                 isPartyControlLocked -> Unit
+                sleepTimer == PlayerSleepTimer.EndOfEpisode -> Unit
                 shouldEnterStillWatchingPrompt(
                     stillWatchingEnabled = playerSettingsUiState.stillWatchingEnabled,
                     autoPlayNextEpisodeEnabled = autoPlayNextEpisode,
@@ -1201,6 +1205,7 @@ internal fun PlayerScreenRuntime.removeFailedStreamFromCache() {
  * Each failed URL is refreshed at most once.
  */
 internal fun PlayerScreenRuntime.tryRefreshExpiredLinkAfterError(message: String?): Boolean {
+    if (sportsSession != null) return false
     if (ServerStreams.isServerSourceId(activeProviderAddonId)) return retryServerSourceAfterError(message)
     if (credentialRefreshJob?.isActive == true) return true
     val failedUrl = activeSourceUrl

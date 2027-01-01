@@ -354,6 +354,7 @@ data class AnimeEnhancementStatus(
     val sourceHeight: Int,
     val outputWidth: Int,
     val outputHeight: Int,
+    val modeLabel: String? = null,
 )
 
 data class PlayerNowPlayingInfo(

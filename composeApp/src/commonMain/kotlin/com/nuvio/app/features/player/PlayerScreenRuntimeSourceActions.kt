@@ -383,13 +383,14 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 }
 
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
+    resetSportsFallback()
     scope.launch {
         val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrDefault(channel)
         switchToPreparedLiveChannel(playableChannel)
     }
 }
 
-private fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChannel) {
+internal fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChannel) {
     LiveTvRepository.markChannelWatched(channel)
 
     if (channel.streamUrl == activeSourceUrl) {
@@ -398,6 +399,7 @@ private fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChann
         activeStreamSubtitle = channel.group
         activeLogo = channel.logoUrl
         activeVideoId = channel.id
+        showSourcesPanel = false
         showLiveChannelsPanel = false
         controlsVisible = true
         return
@@ -415,6 +417,12 @@ private fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChann
     activeStreamSubtitle = channel.group
     activeProviderName = "Live TV"
     activeProviderAddonId = null
+    activeStream = null
+    activeSourceIdentityKey = null
+    activeSourceFilename = null
+    externalSubtitles = emptyList()
+    currentStreamFilename = null
+    currentStreamInfoHash = null
     activeLogo = channel.logoUrl
     currentStreamBingeGroup = null
     activeSeasonNumber = null
@@ -452,6 +460,11 @@ internal fun PlayerScreenRuntime.switchToSource(
     stream: StreamItem,
     saveForReuse: Boolean = true,
 ) {
+    sportsSession?.channel(stream)?.let { channel ->
+        switchToLiveChannel(channel)
+        return
+    }
+    if (renewSportsLinkForPlayer(stream) { switchToSource(it, saveForReuse = false) }) return
     // An engine link ends with its session, so it is never kept for reuse.
     val shownSources = PlayerStreamsRepository.sourceState.value.allStreams
     if (prepareUsenetForPlayer(stream, activeSeasonNumber, activeEpisodeNumber, shownSources) { switchToSource(it, saveForReuse = false) }) return
@@ -495,7 +508,7 @@ internal fun PlayerScreenRuntime.switchToSource(
         )
         return
     }
-    val reachedPositionMs = reachedPositionMs()
+    val reachedPositionMs = sourceSwitchPositionMs(stream)
     flushWatchProgress()
     stopActiveP2pStream()
     isScrubbingTimeline = false
@@ -503,6 +516,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     pendingSeekPositionMs = null
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
+    leaveSportsChannel()
     val currentVideoId = activeVideoId
     if (saveForReuse && currentVideoId != null) {
         saveDirectStreamForReuse(stream, url, currentVideoId, activeSeasonNumber, activeEpisodeNumber)
@@ -782,7 +796,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
 }
 
 internal fun PlayerScreenRuntime.openSourcesPanel() {
-    val vid = activeVideoId ?: return
+    val vid = sourcesVideoId ?: return
     InAppLogger.info(
         "Player/Source",
         "open sources panel videoId=$vid type=${contentType ?: parentMetaType} s=${activeSeasonNumber ?: -1} e=${activeEpisodeNumber ?: -1}",
@@ -798,6 +812,7 @@ internal fun PlayerScreenRuntime.openSourcesPanel() {
     showEpisodesPanel = false
     showLiveChannelsPanel = false
     showChaptersPanel = false
+    showMatchPanel = false
     controlsVisible = false
 }
 
@@ -819,6 +834,7 @@ internal fun PlayerScreenRuntime.openEpisodesPanel() {
     showSourcesPanel = false
     showLiveChannelsPanel = false
     showChaptersPanel = false
+    showMatchPanel = false
     controlsVisible = false
 }
 
@@ -830,6 +846,7 @@ private fun PlayerScreenRuntime.resetEpisodePanelAndNextEpisodeState() {
     showEpisodesPanel = false
     showLiveChannelsPanel = false
     showChaptersPanel = false
+    showMatchPanel = false
     episodeStreamsPanelState = EpisodeStreamsPanelState()
     cancelNextEpisodeAutoPlay()
     cancelStillWatchingPrompt()
@@ -902,7 +919,7 @@ internal fun PlayerScreenRuntime.saveDirectStreamForReuse(
     season: Int?,
     episode: Int?,
 ) {
-    if (stream.serverTarget != null || UsenetPlayback.isEngineUrl(url)) return
+    if (stream.serverTarget != null || UsenetPlayback.isEngineUrl(url) || sportsSession != null) return
     val cacheKey = StreamLinkCacheRepository.contentKey(
         type = contentType ?: parentMetaType,
         videoId = videoId,

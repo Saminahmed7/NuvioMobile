@@ -27,8 +27,11 @@ import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Flag
@@ -192,6 +195,8 @@ internal fun PlayerControlActions(
     onEpisodesClick: (() -> Unit)?,
     onChaptersClick: (() -> Unit)? = null,
     onNextEpisodeClick: (() -> Unit)?,
+    onLiveChannelsClick: (() -> Unit)? = null,
+    onMatchDetailsClick: (() -> Unit)? = null,
     onSpeedClick: () -> Unit,
     speedPickerVisible: Boolean = false,
     onSpeedSelected: (Float) -> Unit = {},
@@ -208,6 +213,7 @@ internal fun PlayerControlActions(
     onRateClick: (() -> Unit)? = null,
     userRating: Int? = null,
     cacheStatus: TempCacheStatus? = null,
+    sleepTimer: PlayerSleepTimerControl? = null,
     onInteraction: () -> Unit,
 ) {
     val availableActions = buildMap<PlayerToolbarButton, PlayerControlAction> {
@@ -215,6 +221,18 @@ internal fun PlayerControlActions(
             this[PlayerToolbarButton.NEXT_EPISODE] = PlayerControlAction(
                 stringResource(Res.string.player_next_episode), it,
                 icon = Icons.Rounded.SkipNext, iconSize = 40.dp,
+            )
+        }
+        onLiveChannelsClick?.let {
+            this[PlayerToolbarButton.LIVE_CHANNELS] = PlayerControlAction(
+                stringResource(Res.string.compose_player_channels), it,
+                icon = Icons.Rounded.Tv,
+            )
+        }
+        onMatchDetailsClick?.let {
+            this[PlayerToolbarButton.MATCH_DETAILS] = PlayerControlAction(
+                stringResource(Res.string.player_match_details), it,
+                icon = Icons.Rounded.Leaderboard,
             )
         }
         this[PlayerToolbarButton.SPEED] = PlayerControlAction(
@@ -298,6 +316,14 @@ internal fun PlayerControlActions(
             this[PlayerToolbarButton.VIDEO_SETTINGS] = PlayerControlAction(
                 stringResource(Res.string.player_action_video_settings), it,
                 icon = Icons.Rounded.Tune,
+            )
+        }
+        sleepTimer?.let {
+            this[PlayerToolbarButton.SLEEP_TIMER] = PlayerControlAction(
+                sleepTimerLabel(it), it.onClick,
+                icon = Icons.Rounded.Bedtime,
+                tint = sleepTimerTint(it),
+                popup = { PlayerSleepTimerPopup(it) },
             )
         }
         onSubmitIntroClick?.let {
@@ -491,6 +517,9 @@ internal fun playerControlActions(
     onChaptersClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
     onSpeedClick: () -> Unit,
+    speedPickerVisible: Boolean,
+    onSpeedSelected: (Float) -> Unit,
+    onSpeedPickerDismiss: () -> Unit,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
     onOpenInExternalPlayer: (() -> Unit)?,
@@ -535,6 +564,14 @@ internal fun playerControlActions(
         PlayerControlAction(
             "${stringResource(Res.string.compose_player_speed)} ${formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed)}",
             onSpeedClick, icon = Icons.Rounded.Speed,
+            popup = {
+                PlayerSpeedPopup(
+                    visible = speedPickerVisible,
+                    currentSpeed = playbackSnapshot.playbackSpeed,
+                    onSpeedSelected = onSpeedSelected,
+                    onDismiss = onSpeedPickerDismiss,
+                )
+            },
         ),
         PlayerControlAction(
             stringResource(resizeMode.labelRes), onResizeModeClick,

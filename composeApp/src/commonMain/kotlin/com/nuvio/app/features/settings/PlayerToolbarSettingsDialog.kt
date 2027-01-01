@@ -51,6 +51,8 @@ import org.jetbrains.compose.resources.stringResource
 internal val PlayerToolbarButton.labelRes: StringResource
     get() = when (this) {
         PlayerToolbarButton.NEXT_EPISODE -> Res.string.player_next_episode
+        PlayerToolbarButton.LIVE_CHANNELS -> Res.string.compose_player_channels
+        PlayerToolbarButton.MATCH_DETAILS -> Res.string.player_match_details
         PlayerToolbarButton.SPEED -> Res.string.compose_player_speed
         PlayerToolbarButton.RESIZE -> Res.string.player_toolbar_button_resize
         PlayerToolbarButton.SUBTITLES -> Res.string.compose_player_subtitles
@@ -64,6 +66,7 @@ internal val PlayerToolbarButton.labelRes: StringResource
         PlayerToolbarButton.PLAYBACK_INFO -> Res.string.compose_player_playback_info
         PlayerToolbarButton.SWITCH_ENGINE -> Res.string.cd_switch_player_engine
         PlayerToolbarButton.VIDEO_SETTINGS -> Res.string.player_action_video_settings
+        PlayerToolbarButton.SLEEP_TIMER -> Res.string.player_sleep_timer
         PlayerToolbarButton.SUBMIT_INTRO -> Res.string.submit_intro_action
     }
 

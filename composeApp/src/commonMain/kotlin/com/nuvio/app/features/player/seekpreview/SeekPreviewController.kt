@@ -66,6 +66,8 @@ internal class SeekPreviewController(
     private val headers: Map<String, String>,
     /** The movie/episode (Reuse last link key), so its whole-movie pictures live as long as the link. */
     private val contentKey: String? = null,
+    /** False when every extra connection counts against the viewer (an IPTV provider): then nothing opens until a drag. */
+    val preparesPictures: Boolean = true,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val decodeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -108,7 +110,7 @@ internal class SeekPreviewController(
     var playbackLowBuffer = false
 
     /** The whole movie's pictures, made in the background (iPhone). */
-    private val fullSet: SeekPreviewFullSet? = if (SeekPreviewDisk.supported) {
+    private val fullSet: SeekPreviewFullSet? = if (SeekPreviewDisk.supported && preparesPictures) {
         SeekPreviewFullSet(
             url = url,
             headers = headers,
@@ -166,6 +168,7 @@ internal class SeekPreviewController(
         if (isUnavailable || durationMs <= 0L) return
         if (openFeed() != null) {
             scrubbing = true
+            releaseJob?.cancel()
             warmJob?.cancel()
             prefetchJob?.cancel()
             feedWarming = false
@@ -242,6 +245,7 @@ internal class SeekPreviewController(
     }
 
     fun warmUp(positionMs: Long, durationMs: Long) {
+        if (!preparesPictures) return
         if (isUnavailable || durationMs <= 0L || scrubbing) return
         if (openFeed() != null) {
             val target = positionMs.coerceIn(0L, durationMs)
@@ -285,7 +289,10 @@ internal class SeekPreviewController(
             feedWanted = null
             feedAskJob?.cancel()
             feedAskJob = null
-            if (hasSucceeded) startPrefetch()
+            when {
+                !preparesPictures -> scheduleFeedRelease()
+                hasSucceeded -> startPrefetch()
+            }
             return
         }
         requests.value = null
@@ -397,7 +404,20 @@ internal class SeekPreviewController(
         return SeekPreviewFrame(key, bitmap)
     }
 
+    private fun scheduleFeedRelease() {
+        releaseJob?.cancel()
+        releaseJob = scope.launch {
+            delay(IdleReleaseMs)
+            if (scrubbing) return@launch
+            feed?.close()
+            feed = null
+            feedOpened = false
+            InAppLogger.debug(LogTag, "thumbnail connection released")
+        }
+    }
+
     private fun startPrefetch() {
+        if (!preparesPictures) return
         if (disposed || scrubbing || feed == null || feedDurationMs <= 0L) return
         if (prefetchJob?.isActive == true) return
         val durationMs = feedDurationMs
@@ -587,9 +607,10 @@ internal fun rememberSeekPreviewController(
     url: String?,
     headers: Map<String, String>,
     contentKey: String? = null,
+    preparesPictures: Boolean = true,
 ): SeekPreviewController? {
-    val controller = remember(url, headers) {
-        url?.let { SeekPreviewController(it, headers, contentKey) }
+    val controller = remember(url, headers, preparesPictures) {
+        url?.let { SeekPreviewController(it, headers, contentKey, preparesPictures) }
     }
     DisposableEffect(controller) {
         onDispose { controller?.dispose() }

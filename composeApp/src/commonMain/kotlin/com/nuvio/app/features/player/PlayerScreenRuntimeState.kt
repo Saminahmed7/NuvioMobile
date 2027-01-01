@@ -85,6 +85,9 @@ internal class PlayerScreenRuntime(
     val isSeries: Boolean get() = parentMetaType == "series"
     val isLiveTvPlayback: Boolean get() = contentType == "live"
 
+    /** A movie, episode or replay from the Live TV provider, which limits how many streams may be open at once. */
+    val isLiveTvOnDemandPlayback: Boolean get() = contentType == "vod" && parentMetaType == "live"
+
     lateinit var scope: CoroutineScope
     lateinit var hapticFeedback: HapticFeedback
 
@@ -242,10 +245,15 @@ internal class PlayerScreenRuntime(
     var showSourcesPanel by mutableStateOf(false)
     var showQualityPanel by mutableStateOf(false)
     var showSpeedPanel by mutableStateOf(false)
+    var showSleepTimerPanel by mutableStateOf(false)
+    var sleepTimer by mutableStateOf<PlayerSleepTimer?>(null)
+    var sleepTimerMinutesLeft by mutableStateOf<Int?>(null)
+    var sleepTimerJob: Job? = null
     var showEpisodesPanel by mutableStateOf(false)
     var showChaptersPanel by mutableStateOf(false)
     var showDiscTitlesPanel by mutableStateOf(false)
     var showLiveChannelsPanel by mutableStateOf(false)
+    var showMatchPanel by mutableStateOf(false)
     /** The file's chapters, sorted; empty when it has fewer than two. */
     var chapters by mutableStateOf<List<PlayerChapter>>(emptyList())
     /** The source whose chapters [chapters] holds, so a rebuffer does not read them again. */
@@ -314,6 +322,10 @@ internal class PlayerScreenRuntime(
     var sourceFallbackAttempts = 0
     val sourceFallbackTriedKeys = mutableSetOf<String>()
     var sourceFallbackJob: Job? = null
+    val sportsFallbackTriedKeys = mutableSetOf<String>()
+    val sportsFallbackRenewedKeys = mutableSetOf<String>()
+    var sportsFallbackAttempts = 0
+    var sportsFallbackJob: Job? = null
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null
@@ -331,8 +343,8 @@ internal class PlayerScreenRuntime(
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showToolbarCustomizer ||
             showStreamInfo || showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal ||
             // Fork panels
-            showChaptersPanel || showQualityPanel || showSpeedPanel || showLiveChannelsPanel ||
-            showDiscTitlesPanel || showStreamInfoModal || showUserRatingSheet
+            showChaptersPanel || showQualityPanel || showLiveChannelsPanel ||
+            showDiscTitlesPanel || showMatchPanel || showStreamInfoModal || showUserRatingSheet
     var partyBehind by mutableStateOf(false)
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null
@@ -396,9 +408,11 @@ internal class PlayerScreenRuntime(
             showSourcesPanel ||
             showQualityPanel ||
             showSpeedPanel ||
+            showSleepTimerPanel ||
             showEpisodesPanel ||
             showChaptersPanel ||
             showDiscTitlesPanel ||
+            showMatchPanel ||
             showLiveChannelsPanel ||
             showSubmitIntroModal ||
             showParentalGuide ||

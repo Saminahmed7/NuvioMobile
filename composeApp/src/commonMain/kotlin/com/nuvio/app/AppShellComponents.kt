@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +77,9 @@ import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.livetv.LiveTvChannel
 import com.nuvio.app.features.livetv.LiveTvScreen
+import com.nuvio.app.features.livetv.LiveTvSportsActions
+import com.nuvio.app.features.livetv.LiveTvSportsAddonEvent
+import com.nuvio.app.features.livetv.LiveTvSportsStreamPlayback
 import com.nuvio.app.features.livetv.LiveTvVodPlayback
 import com.nuvio.app.features.profiles.AvatarRepository
 import com.nuvio.app.features.profiles.NuvioProfile
@@ -97,11 +101,11 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.app_brand_name
 import nuvio.composeapp.generated.resources.compose_nav_home
 import nuvio.composeapp.generated.resources.compose_nav_library
-import nuvio.composeapp.generated.resources.compose_nav_live_tv
 import nuvio.composeapp.generated.resources.compose_nav_profile
 import nuvio.composeapp.generated.resources.compose_nav_search
 import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.sidebar_search
+import nuvio.composeapp.generated.resources.sidebar_sports_hub
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -161,6 +165,9 @@ internal data class AppTabActions(
     val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
     val onLiveTvChannelClick: (LiveTvChannel) -> Unit = {},
     val onLiveTvVodClick: (LiveTvVodPlayback) -> Unit = {},
+    val onLiveTvSportsStreamsClick: (LiveTvSportsAddonEvent) -> Unit = {},
+    val onLiveTvSportsStreamPlay: (LiveTvSportsStreamPlayback) -> Unit = {},
+    val onLiveTvSettingsClick: () -> Unit = {},
     val onSwitchProfile: (() -> Unit)? = null,
     val onEditProfile: (() -> Unit)? = null,
     val onSettingsPageClick: ((pageName: String, title: String) -> Unit)? = null,
@@ -200,6 +207,15 @@ internal fun AppTabHost(
         when (tab) {
             AppScreenTab.Home -> {
                 key(state.homeContentGeneration) {
+                    val sportsActions = remember(actions) {
+                        LiveTvSportsActions(
+                            onChannelClick = actions.onLiveTvChannelClick,
+                            onVodClick = actions.onLiveTvVodClick,
+                            onEventClick = { preview -> actions.onPosterClick?.invoke(preview) },
+                            onStreamsClick = actions.onLiveTvSportsStreamsClick,
+                            onStreamPlay = actions.onLiveTvSportsStreamPlay,
+                        )
+                    }
                     val homeDynamicBackground by ThemeSettingsRepository.dynamicArtworkBackgroundEnabled.collectAsStateWithLifecycle()
                     OpaqueAppSurfaces(enabled = homeDynamicBackground) {
                         HomeScreen(
@@ -214,6 +230,7 @@ internal fun AppTabHost(
                             continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
                             onFolderClick = actions.onFolderClick,
                             onInitialContentRendered = actions.onInitialHomeContentRendered,
+                            sportsActions = sportsActions,
                         )
                     }
                 }
@@ -255,6 +272,9 @@ internal fun AppTabHost(
                     scrollToTopRequests = requests.liveTvScrollToTopRequests,
                     onChannelClick = actions.onLiveTvChannelClick,
                     onVodClick = actions.onLiveTvVodClick,
+                    onSportsStreamsClick = actions.onLiveTvSportsStreamsClick,
+                    onSportsStreamPlay = actions.onLiveTvSportsStreamPlay,
+                    onAddPlaylistClick = actions.onLiveTvSettingsClick,
                     onSportsEventClick = { preview -> actions.onPosterClick?.invoke(preview) },
                 )
             }
@@ -373,14 +393,19 @@ internal fun TabletFloatingTopBar(
                     },
                 )
                 if (showLiveTv) {
+                    val liveTvTab = rememberLiveTvNavigationTab()
                     TabletTopPillItem(
-                        label = stringResource(Res.string.compose_nav_live_tv),
+                        label = liveTvTab.label,
                         selected = selectedTab == AppScreenTab.LiveTv,
                         onClick = { onTabSelected(AppScreenTab.LiveTv) },
                         icon = {
                             Icon(
-                                imageVector = Icons.Filled.Tv,
-                                contentDescription = stringResource(Res.string.compose_nav_live_tv),
+                                painter = if (liveTvTab.isSportsHub) {
+                                    painterResource(Res.drawable.sidebar_sports_hub)
+                                } else {
+                                    rememberVectorPainter(Icons.Filled.Tv)
+                                },
+                                contentDescription = liveTvTab.label,
                                 modifier = Modifier.size(18.dp),
                                 tint = if (selectedTab == AppScreenTab.LiveTv) {
                                     MaterialTheme.colorScheme.onPrimaryContainer

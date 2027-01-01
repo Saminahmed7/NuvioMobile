@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -147,6 +148,7 @@ fun NuvioModalBottomSheet(
             scrimColor = tokens.colors.overlayScrim,
             dragHandle = null,
         ) {
+            RefreshPopupWindowSize()
             CompositionLocalProvider(LocalBottomInsetsConsumed provides true) {
                 Column(
                     modifier = modifier
@@ -244,6 +246,10 @@ suspend fun dismissNuvioBottomSheet(
         sheetState.hide()
     }
     onDismiss()
+}
+
+suspend fun awaitNuvioBottomSheetRemoval() {
+    repeat(2) { withFrameNanos {} }
 }
 
 @Composable

@@ -15,6 +15,8 @@ import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.features.player.AnimeEnhancementBadge
 import com.nuvio.app.features.player.AnimeEnhancementPanel
 import com.nuvio.app.features.player.AnimeEnhancementStatus
+import com.nuvio.app.features.player.AnimeSharpenModePerformance
+import com.nuvio.app.features.player.AnimeSharpenModeQuality
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsStorage
 import org.junit.Rule
@@ -50,10 +52,20 @@ class AnimeEnhancementControlsTest {
     fun badgeShowsUpscaleAndSharpen() {
         compose.setContent {
             NuvioTheme {
-                AnimeEnhancementBadge(status = AnimeEnhancementStatus(true, true, 1920, 1080, 2560, 1440))
+                AnimeEnhancementBadge(
+                    status = AnimeEnhancementStatus(
+                        lineSharpen = true,
+                        upscale = true,
+                        sourceWidth = 1920,
+                        sourceHeight = 1080,
+                        outputWidth = 2560,
+                        outputHeight = 1440,
+                        modeLabel = "A+A",
+                    ),
+                )
             }
         }
-        compose.onNodeWithText("Anime4K · 1080p → 1440p · Sharpen").assertIsDisplayed()
+        compose.onNodeWithText("A+A • 1080p > 1440p • Sharpen").assertIsDisplayed()
     }
 
     @Test
@@ -91,9 +103,19 @@ class AnimeEnhancementControlsTest {
         compose.waitForIdle()
         switches[0].assertIsOn()
         assertTrue(PlayerSettingsRepository.uiState.value.androidAnimeUpscaleEnabled)
-        compose.onNodeWithText("Active: 720p → 1440p").assertIsDisplayed()
+        compose.onNodeWithText("Active: 720p > 1440p").assertIsDisplayed()
         switches[1].performClick()
         compose.waitForIdle()
         assertTrue(PlayerSettingsRepository.uiState.value.androidAnimeLineSharpenEnabled)
+        compose.onNodeWithText("C").assertExists()
+        compose.onNodeWithText("A+A").assertDoesNotExist()
+        PlayerSettingsRepository.setAndroidAnimeSharpenMode(AnimeSharpenModeQuality)
+        compose.waitForIdle()
+        compose.onNodeWithText("A+A").assertExists()
+        compose.onNodeWithText("B+B").assertExists()
+        compose.onNodeWithText("C+A").assertExists()
+        PlayerSettingsRepository.setAndroidAnimeSharpenMode(AnimeSharpenModePerformance)
+        compose.waitForIdle()
+        compose.onNodeWithText("A").assertDoesNotExist()
     }
 }

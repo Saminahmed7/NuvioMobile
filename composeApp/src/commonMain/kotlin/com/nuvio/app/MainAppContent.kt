@@ -150,6 +150,8 @@ import com.nuvio.app.features.library.toggleLibraryWithFeedback
 import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.livetv.LiveTvChannel
 import com.nuvio.app.features.livetv.LiveTvRepository
+import com.nuvio.app.features.livetv.LiveTvSportsAddonEvent
+import com.nuvio.app.features.livetv.LiveTvSportsStreamPlayback
 import com.nuvio.app.features.livetv.LiveTvVodPlayback
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
@@ -170,6 +172,9 @@ import com.nuvio.app.features.player.PlayerLaunch
 import com.nuvio.app.features.player.PlayerLaunchStore
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.SubtitleLanguageOption
+import com.nuvio.app.features.player.SubtitleRequestExtras
+import com.nuvio.app.features.player.sanitizePlaybackHeaders
+import com.nuvio.app.features.player.sanitizePlaybackResponseHeaders
 import com.nuvio.app.features.player.prepareExternalPlayerLaunch
 import com.nuvio.app.features.player.HostedPlayerRoutePlaceholder
 import com.nuvio.app.features.player.LockPlayerToLandscape
@@ -428,6 +433,7 @@ internal fun MainAppContent(
     val metaScreenSettingsTitle = stringResource(Res.string.compose_settings_page_meta_screen)
     val continueWatchingSettingsTitle = stringResource(Res.string.compose_settings_page_continue_watching)
     val debridSettingsTitle = stringResource(Res.string.compose_settings_page_debrid)
+    val liveTvSettingsTitle = stringResource(Res.string.compose_settings_page_live_tv)
     val trackingSettingsTitle = stringResource(Res.string.compose_settings_page_tracking)
     val downloadsTitle = stringResource(Res.string.compose_settings_root_downloads_title)
     val addonsSettingsTitle = stringResource(Res.string.compose_settings_page_addons)
@@ -679,6 +685,10 @@ internal fun MainAppContent(
         }
     }
 
+    LaunchedEffect(rootContentReady) {
+        if (ownsAppRuntime && rootContentReady) InAppLogger.info("App/Startup", "home ready")
+    }
+
     LaunchedEffect(appContentGeneration) {
         if (!ownsAppRuntime) return@LaunchedEffect
         InAppLogger.info("App/Runtime", "Starting main app runtime services")
@@ -888,15 +898,17 @@ internal fun MainAppContent(
     val showResumePromptOnLaunch by ContinueWatchingPreferencesRepository.uiState.collectMappedAsState {
         it.showResumePromptOnLaunch
     }
+    val launchIntroVisible by LaunchIntroCover.visible.collectAsStateWithLifecycle()
 
     LaunchedEffect(
         initialHomeReady,
         profileSwitchLoading,
         activeProfileIndex,
         showResumePromptOnLaunch,
+        launchIntroVisible,
     ) {
         if (!ownsAppRuntime) return@LaunchedEffect
-        if (!initialHomeReady || profileSwitchLoading) return@LaunchedEffect
+        if (!initialHomeReady || profileSwitchLoading || launchIntroVisible) return@LaunchedEffect
         if (resumePromptItem != null) return@LaunchedEffect
         if (currentRoute is StreamRoute || currentRoute is PlayerRoute || currentRoute is PartyRoute) return@LaunchedEffect
         if (showResumePromptOnLaunch) {
@@ -1640,6 +1652,61 @@ internal fun MainAppContent(
             }
         }
 
+        val onLiveTvSportsStreamsClick: (LiveTvSportsAddonEvent) -> Unit = { event ->
+            launchPlaybackWithDownloadPreference(
+                type = event.type,
+                videoId = event.id,
+                parentMetaId = event.id,
+                parentMetaType = "live",
+                title = event.name,
+                logo = null,
+                poster = event.poster,
+                background = event.poster,
+                seasonNumber = null,
+                episodeNumber = null,
+                episodeTitle = null,
+                episodeThumbnail = null,
+                pauseDescription = null,
+                resumePositionMs = null,
+                resumeProgressFraction = null,
+                manualSelection = true,
+                startFromBeginning = true,
+            )
+        }
+        val onLiveTvSportsStreamPlay: (LiveTvSportsStreamPlayback) -> Unit = play@{ playback ->
+            val event = playback.event
+            val stream = playback.stream
+            val sourceUrl = stream.playableDirectUrl ?: return@play
+            val playerLaunch = PlayerLaunch(
+                profileId = activePlaybackProfileId,
+                title = event.name,
+                sourceUrl = sourceUrl,
+                sourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
+                sourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
+                externalSubtitles = stream.externalSubtitles,
+                streamType = stream.streamType,
+                poster = event.poster,
+                background = event.poster,
+                streamTitle = stream.streamLabel,
+                streamSubtitle = stream.streamSubtitle,
+                bingeGroup = stream.behaviorHints.bingeGroup,
+                providerName = stream.addonName,
+                providerAddonId = stream.addonId,
+                contentType = event.type,
+                videoId = event.id,
+                parentMetaId = event.id,
+                parentMetaType = "live",
+                subtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, sourceUrl),
+                sourceFilename = stream.behaviorHints.filename,
+                stream = stream,
+            )
+            if (playerSettingsUiState.externalPlayerEnabled && stream.behaviorHints.clearKeys == null) {
+                coroutineScope.launch { openExternalPlayback(playerLaunch) }
+            } else {
+                val launchId = PlayerLaunchStore.put(playerLaunch)
+                navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
+            }
+        }
         val onLiveTvVodClick: (LiveTvVodPlayback) -> Unit = { vod ->
             val launchId = PlayerLaunchStore.put(
                 PlayerLaunch(
@@ -1843,6 +1910,22 @@ internal fun MainAppContent(
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
                                 onLiveTvChannelClick = onLiveTvChannelClick,
                                 onLiveTvVodClick = onLiveTvVodClick,
+                                onLiveTvSportsStreamsClick = onLiveTvSportsStreamsClick,
+                                onLiveTvSportsStreamPlay = onLiveTvSportsStreamPlay,
+                                onLiveTvSettingsClick = {
+                                    if (useNativeNavigation && !isTabletLayout) {
+                                        activateTab(AppScreenTab.Settings)
+                                        navController.navigate(
+                                            SettingsPageRoute(
+                                                pageName = "LiveTv",
+                                                title = liveTvSettingsTitle,
+                                            )
+                                        )
+                                    } else {
+                                        requestedSettingsPageName = "LiveTv"
+                                        activateTab(AppScreenTab.Settings)
+                                    }
+                                },
                                 onSwitchProfile = onSwitchProfile,
                                 onEditProfile = pushEditProfile,
                                 onSettingsPageClick = if (useNativeNavigation && !isTabletLayout) {

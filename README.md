@@ -25,6 +25,34 @@
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="assets/screenshots/home.webp" alt="Home screen with a featured movie" /><br /><sub><b>Home</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/discover.webp" alt="Discover grid of public domain movies" /><br /><sub><b>Discover</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/streams.webp" alt="Stream list with the best match first" /><br /><sub><b>Smart Streams</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/appearance.webp" alt="Appearance settings with Glass UI on" /><br /><sub><b>Glass UI</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="25%"><img src="assets/screenshots/sportshub.webp" alt="SportsHub with live scores and results" /><br /><sub><b>SportsHub</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/match-details.webp" alt="Match details with team stats" /><br /><sub><b>Match details</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/live-tv.webp" alt="Live TV channel list" /><br /><sub><b>Live TV</b></sub></td>
+    <td align="center" width="25%"><img src="assets/screenshots/profile-insight.webp" alt="Profile Insight with watch time and Taste DNA" /><br /><sub><b>Profile Insight</b></sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="assets/screenshots/player.webp" alt="Video player in landscape" /><br /><sub><b>Player</b></sub></td>
+    <td align="center" width="50%"><img src="assets/screenshots/player-buttons.webp" alt="Panel to arrange the player buttons" /><br /><sub><b>Player buttons</b></sub></td>
+  </tr>
+</table>
+
+<p align="center">…and much more. See <a href="#what-enhanced-adds">everything Enhanced adds</a>.</p>
+
+---
+
 ## Install
 
 ### iOS — AltStore / SideStore
@@ -100,7 +128,10 @@ Everything below is added on top of upstream Nuvio Mobile. Features that upstrea
 | **Hebrew subtitle punctuation fix** *(iOS)* — external Hebrew subtitles authored for left-to-right renderers get their punctuation moved back to the end of the sentence. Correctly authored files are left untouched. | — | Always on |
 | **Sync subtitles by ear** — tap **Heard** when you hear a line and **Saw** when its subtitle appears, in either order, and the offset is set for you. | Player → Subtitles panel → **Sync by ear** | — |
 | **Buffered range on the legacy seek bar** — the legacy control layout's timeline shows how far ahead the stream is buffered, like the new layout does. | — | Always on |
-| **Seek bar thumbnails** — a preview frame floats above the seek bar while you drag it, so you can see where you will land. Frames are grabbed from the stream itself (stream headers and extension-less HLS included) only around scrubbing: the connection opens shortly after the controls appear and is released after a short idle. | Settings → Playback → **Seek Bar Thumbnails** | On |
+| **Seek bar thumbnails** — a preview frame floats above the seek bar while you drag it, so you can see where you will land. After you let go, the chosen frame stays on screen until the video plays from there. | Settings → Playback → Player interface → **Seek Bar Thumbnails** | On |
+| **Background thumbnails** *(iOS)* — on Wi-Fi, thumbnails for the whole video are made while you watch and saved on the phone, so they show instantly while you drag. Choose how many are made at once (1–6), allow mobile data, or clear the saved ones. Pauses on low battery, in Low Power Mode and when the phone gets hot. | Settings → Playback → Player interface → **Seek-bar picture makers** / **Seek Bar Thumbnails on Mobile Data** / **Clear Saved Seek Bar Thumbnails** | On · 2 · Wi-Fi only |
+| **Seek bar filmstrip** *(iOS)* — slide your finger up while dragging the seek bar to open a strip of thumbnails and pick the exact scene, in both control layouts. | Drag the seek bar, then slide up | Always on with seek bar thumbnails |
+| **Remembered pinch zoom** — the zoom you set by pinching is restored when you play the same release again. Kept for the last stream you zoomed. | — | Always on |
 | **Player buttons** — choose and order the player buttons. In the new layout, put each button on the bar, behind the arrow or turn it off, and align the bar left, center or right. In the legacy layout, reorder or hide the top and bottom bar buttons. Both layouts can also be edited from inside the player with the customize button; changes are saved to the same settings. | Settings → Playback → **Player buttons** (new layout) / **Top bar buttons** and **Bottom bar buttons** (legacy layout), or the customize button in the player | All buttons in the usual order |
 | **Keeps playing when audio moves** *(iOS)* — unplugging an HDMI adapter, headphones or a Bluetooth device no longer freezes the picture. The audio output is reopened on the new device, and playback pauses when headphones or Bluetooth disconnect. | — | Always on |
 | **Keeps playing behind Notification Center** *(iOS)* — pulling down Notification Center no longer pauses the video: audio keeps going and the picture picks up right where it is when you come back. If you stay away for more than 10 seconds, playback pauses as before. | — | Always on |
@@ -110,6 +141,7 @@ Everything below is added on top of upstream Nuvio Mobile. Features that upstrea
 | **Anime4K** *(iOS)* — anime upscaling with *Fast*, *Soft & Clear* and *Sharp & Detailed* presets, plus **Motion smoothing** that interpolates frames up to 60 FPS. | Player → video settings → **Anime upscaler** / **Motion smoothing** | Off |
 | **Plain controls** — hide the glass backgrounds behind player buttons and time pills, the skip back/forward buttons, or the *Ends at* time under the timeline. Stored on this device only. | Settings → Playback → Player interface → **Glass Backgrounds on Controls** / **Show Skip Buttons** / **Show End Time** | On |
 | **Title logo in the player** — show the title artwork instead of the title text in the player controls. When playback starts without a logo (for example from Continue Watching), the logo is looked up so the loading screen and the player still show it. | Settings → Playback → Player interface → **Show title logo** | Off |
+| **Sleep timer** — pause playback after 15, 30, 45, 60 or 90 minutes, or stop at the end of the current episode instead of starting the next one. The moon button is accent-coloured while a timer runs. | Player → moon button (behind the arrow by default; move or hide it with **Player buttons**) | Off |
 | **Skip Intro timing** — show the Skip Intro button earlier or later than the intro timestamp. | Settings → Playback → Skip segments → **Skip Intro Timing** | On time |
 | **Skip buttons on the right** — Skip Intro, Recap and Outro sit on the right, just above *Ends at*, so they no longer cover the chapter name. The Next Episode and movie recommendation cards line up on the same edge and stack above the skip button. Title, logo and badges stay visible while a skip button is shown. | — | Always on |
 | **Watched threshold** — choose how far into a movie or episode it counts as watched (80–99%). Below it, Continue Watching keeps your resume point; playing to the end always counts. Stored on this device only. | Settings → Playback → Watch progress → **Watched threshold** | 90% |
@@ -130,10 +162,17 @@ Upstream Nuvio has no Live TV. This fork adds the whole feature.
 | **Xtream** — connect with a server URL, username and password. | Settings → Integrations → Live TV → **Providers** → Xtream | Not configured |
 | **Stalker Portal** — connect with a portal URL and MAC address; login details optional. | Settings → Integrations → Live TV → **Providers** → Stalker Portal | Not configured |
 | **TV guide (EPG)** — now/next programmes in the channel list and the player, plus a full guide per channel. XMLTV guides linked in playlists and from Xtream/Stalker are found automatically; you can also add your own `.xml` or `.xml.gz` URLs. | Settings → Integrations → Live TV → **TV Guide (EPG)** | Auto-detect on |
+| **SportsHub** — games from over 100 competitions, from 7 days back to 14 days ahead, grouped by league in sections you can open and close. Follow your favorite teams and leagues, filter by sport or live games, and hide scores. Live games come first, and **Can watch** shows only games with a source. Tap a game for its stats, then **Watch** to look up every channel (matched by TV guide, channel name and broadcaster) and the streams of every sports addon showing it: play the best source with one tap or pick your own. Long-press an addon stream for its details page. | Live TV → **SportsHub** | — |
+| **Replays** — a finished game looks for its full match and highlights in the replay catalogs of your sports addons, in ESPN's game videos and on verified YouTube channels, and lists your channels that have catch-up for it. | Live TV → **SportsHub** → a finished game | — |
+| **Match details** — tap a game: **Stats** opens first, with the score by period, goals and cards or scoring plays, a comparison of both teams, key players, soccer lineups, recent form and the venue. Live games update every minute. With hidden scores on, nothing is shown until you tap. | Live TV → **SportsHub** → a game → **Stats** | — |
+| **Standings** — the table of a game's competition with both teams highlighted, and the tables of every competition your followed teams play in. Tap a competition to see its full table. | Live TV → **SportsHub** → **My teams** → **Standings**, or a game → **Standings** | — |
+| **Channel groups** — channels are grouped by category in sections you can open and close, and the app remembers which ones are open. Your favorites are the first group, and recently watched channels are in a row at the top. | Live TV → **Channels** | Always on |
+| **Sports sources** — games in SportsHub are also looked up in your installed sports addons. A matching game lists the addon under **Watch**. One switch per addon; addons with a sports catalog are on by default. Stored on this device only. | Settings → Integrations → Live TV → **Sports sources** | On for sports addons |
+| **On Demand** — browse and play the movies and series of your Xtream provider. | Live TV → **On Demand** | — |
 | **Quality chooser** — pick a quality on HLS channels that offer several; Auto stays the default. | Player screen overlay | Auto |
 | **DRM channels** — channels protected with ClearKey or Widevine play when the playlist gives the license (`#KODIPROP` `license_type` / `license_key` / `drm_legacy`). ExoPlayer plays ClearKey and Widevine; mpv (iOS and Android libmpv) plays ClearKey with keys from the playlist. | — | Always on |
 | **Category search** — Live TV search also matches channel categories. | Live TV → search | Always on |
-| **Show Live TV in navigation** — the tab appears once at least one source is configured. | Settings → Integrations → Live TV → **Show Live TV in navigation** | On |
+| **Show Live TV in navigation** — without a playlist or provider the tab appears as **SportsHub** with a sports field icon, and only SportsHub is shown. Add a source and it becomes Live TV with all its sections. | Settings → Integrations → Live TV → **Show Live TV in navigation** (**Show SportsHub in navigation** without a source) | On |
 
 ### Profiles
 
@@ -178,7 +217,9 @@ Upstream Nuvio has no Live TV. This fork adds the whole feature.
 | Feature | Where | Default |
 |---|---|---|
 | **Library Calendar** — show release date of ongoing series in the library. | Library screen → **calendar icon toggle** | — |
+| **Switch library source** — tap the source name in the Library tab to switch between Nuvio and your connected trackers, or to connect a new one, without opening Settings. | Library screen → tap the selected source name | — |
 | **Cloud library as posters** — Library → Cloud shows your debrid and WebDAV files as posters with artwork, grouped per title, or as the plain file list. Files are matched to titles by their name. Opening a poster shows that title's details with only its cloud files as sources; a single file plays right away. Long-press a poster or file to fix or remove the matched title. | Library → Cloud → **Show as posters** / **Show as list** toolbar button | Posters |
+| **Cloud library sort and filters** — sort the Cloud library by date added or title, and filter it by type, genre, year and watched. | Library → Cloud → chips above the list | Newest first |
 | **Cloud as a stream source** — cloud files matched to a title also appear as a **Cloud** source in its stream list. | — | Always on when a cloud provider is connected |
 | **WeTrakr Library** — browse your WeTrakr lists as a Library source once WeTrakr is connected. | Library screen → source picker → **WeTrakr** | — |
 | **AniList Library** — browse your AniList anime lists as a Library source once AniList is connected. | Library screen → source picker → **AniList** | — |
@@ -215,13 +256,15 @@ Upstream Nuvio has no Live TV. This fork adds the whole feature.
 | **DNS over HTTPS** — pick an encrypted DNS provider for all of Nuvio's connections (addons, metadata, images, sync, trackers and the ExoPlayer engine). The rest of the device keeps its own DNS. libmpv and web sign-in pages still use the system DNS. | Settings → Advanced → **DNS** | System default |
 | **WebDAV servers** — add WebDAV servers (for example debrid WebDAV or NzbDAV) and browse their files in the Cloud library. Read-only and stored on this device only. | Settings → Integrations → **WebDAV** | None |
 | **Plugin provider test** — run plugin providers against a title of your choice, the same way a source search does, to see which ones return streams. | Settings → Plugins → **Test providers** | — |
-| **Discord Rich Presence** — show what you're watching on your Discord profile, on Android and iOS. | Settings → Integrations → **Discord** | Off |
+| **In-app updates on iOS** — a banner offers new GitHub releases, downloads the IPA inside the app and hands it to your sideloading app through the share sheet. Interrupted downloads resume. | Update banner → **Download**, then **Install** | — |
+| **Private debug logs** — API keys inside addon links are replaced with `[hidden]` before a log line is stored, so logs are safer to share. | — | Always on |
 
 ### iOS look and feel
 
 | Feature | Where | Default |
 |---|---|---|
 | **Morphed Liquid Glass tab bar** — shrinks to a compact pill, with native drag-across-tabs and the system glass highlight (requires an **iPhone on iOS 26 or newer**). | Settings → Layout → **Liquid Glass tab bar** | Morphed |
+| **Launch animation in your icon colour** — the animated launch screen matches the app icon you picked. | Follows the chosen app icon | Always on |
 | **Skia graphics engine** — rebuild graphics engine for animated artwork rendering with shared codecs and bounded memory. Fixed crash on large animated collection, support animated avatar and badge. Imgur `.gifv` links play as GIF, and a collection card falls back to its static cover when the animation can't load. | — | — |
 | **Bundle CJK Font** — fixed Chinese subtitle rendering | — | — |
 | **Subtitles in Picture in Picture** — text subtitles keep showing in Picture in Picture and the mini player. | — | Always on |
@@ -241,6 +284,8 @@ Upstream Nuvio has no Live TV. This fork adds the whole feature.
 - **Lighter iOS playback polling** — the audio track list is reused until the tracks really change.
 - **Lighter background work during playback** — memory caches are freed on memory warnings and before scraping and playback, the metadata cache is capped, background metadata work waits while a player is open, and plugin scraping is bounded in time and concurrency.
 - **Libass rendering off the main thread** *(Android, ExoPlayer)* — ASS/SSA subtitles render on their own thread for less stutter with heavy styled subtitles.
+- **Faster Cloud library** — WebDAV files show right away from the saved list, and servers checked recently are not scanned again.
+- **Lighter plugin searches** — leaving a stream search drops the providers still waiting, and a provider that times out stops before the next one starts.
 
 ---
 
@@ -292,6 +337,9 @@ git merge upstream/cmp-rewrite
 
 Nuvio is built by [NuvioMedia](https://github.com/NuvioMedia) — all credit for the app itself belongs to them and its
 contributors. This repository only adds to their work. If you enjoy Nuvio, [support the upstream project](https://nuvio.tv/support).
+
+SportsHub and the channel groups are adapted from ideas and code in
+[Nuvio + IPTV Mobile](https://github.com/homelessbrian/NuvioPlusIPTV-Mobile) by homelessbrian (GPL-3.0).
 
 ## License
 
